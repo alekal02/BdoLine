@@ -103,7 +103,7 @@ input, select, textarea {
 }
 .item button { min-height: 40px; padding: .4rem .6rem; }
 .sn { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-.sn button { background: #fff; color: var(--texto); border: 2px solid var(--linha); }
+.sn button { background: #fff; color: #101610; border: 2px solid var(--linha); }
 .sn button.marcado { background: var(--verde); color: #fff; border-color: var(--verde); }
 .passos { font-size: .95rem; color: var(--muted); margin: 0 0 .6rem; }
 canvas.assina { width: 100%; height: 180px; background: #fff; border: 1px dashed var(--linha); border-radius: 12px; touch-action: none; }
@@ -142,24 +142,41 @@ h1, h2 { margin: .2rem 0 .7rem; font-size: 1.25rem; }
 .linha-tempo li.feito { background: #cfe8d4; color: #145223; }
 .linha-tempo li.agora { background: #0d3d1a; color: #fff; outline: 3px solid #f2c230; }
 
+.corrigir-cab { margin-top: .4rem; }
+.corrigir-cab summary { min-height: 44px; font-weight: 700; cursor: pointer; }
 .checklist { display: grid; gap: .7rem; }
 .parada-titulo { font-size: 1.3rem; font-weight: 800; margin: 0; }
 .vista-caminhao {
-  background: #0f1a12;
+  background: linear-gradient(#dcebf5, #f7fafc 60%, #cfd8dc);
   border-radius: 14px;
-  min-height: 168px;
+  min-height: 40vh;
+  height: min(52vh, 420px);
   overflow: hidden;
   touch-action: none;
 }
-#canvas-3d { width: 100%; height: 168px; display: block; }
-.caminhao-2d { width: 100%; height: 168px; display: block; background: #0f1a12; }
-.pecas-parada { display: grid; gap: .45rem; }
+#canvas-3d, #vista-2d { width: 100%; height: 100%; background: transparent; }
+#canvas-3d:not([hidden]), #vista-2d:not([hidden]) { display: block; }
+#canvas-3d[hidden], #vista-2d[hidden], #vista-caminhao[hidden] { display: none; }
+.caminhao-2d { width: 100%; height: 100%; display: block; background: transparent; }
+.liberacao {
+  font-size: 1.25rem;
+  font-weight: 800;
+  margin: 0;
+  padding: .8rem;
+  border-radius: 12px;
+  background: #d9f2df;
+  color: #145223;
+  text-align: center;
+}
+.pecas-parada { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; }
 .peca-btn {
   width: 100%;
   background: #fff;
   color: var(--texto);
   border: 2px solid var(--linha);
   text-align: left;
+  padding: .55rem .5rem;
+  font-size: 16px;
 }
 .peca-btn.certo { background: #d9f2df; border-color: #2f9e44; color: #145223; }
 .peca-btn.defeito { background: #f8d4d4; border-color: #c92a2a; color: #8d2a2a; }
@@ -175,10 +192,57 @@ h1, h2 { margin: .2rem 0 .7rem; font-size: 1.25rem; }
 }
 .qtd strong { text-align: center; font-size: 1.3rem; }
 #painel-defeito {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
   border: 2px solid #c92a2a;
-  border-radius: 12px;
-  padding: .7rem;
+  border-radius: 16px 16px 0 0;
+  padding: .7rem .8rem 1rem;
   background: #fff6f6;
+  max-height: 46vh;
+}
+.painel-titulo { margin: 0 0 .4rem; font-weight: 800; }
+.painel-acoes { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+#atualizacao {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: .6rem .8rem;
+  background: #fff3c4;
+  color: #6a5300;
+  font-weight: 700;
+}
+#atualizacao button { min-height: 44px; }
+body.checklist-parada .linha-tempo,
+body.checklist-parada .passos,
+body.checklist-parada #modo-vista,
+body.checklist-parada .checklist > .aviso { display: none; }
+body.checklist-parada header { padding: .45rem .7rem; }
+body.checklist-parada main { padding: .35rem .45rem 4.8rem; }
+body.checklist-parada .card { padding: .45rem; margin: 0; }
+body.checklist-parada .checklist { gap: .35rem; }
+body.checklist-parada .parada-titulo { font-size: 1.05rem; }
+body.checklist-parada .vista-caminhao {
+  min-height: 0;
+  height: min(32vh, 230px);
+}
+body.checklist-parada .tudo-certo { min-height: 52px; font-size: 1.05rem; }
+body.checklist-parada .peca-btn { min-height: 48px; }
+body.checklist-parada .acoes { grid-template-columns: 1fr; padding: .4rem .6rem .7rem; }
+body.painel-aberto .acoes { display: none; }
+#painel-defeito label { margin-bottom: .35rem; }
+#painel-defeito input { min-height: 44px; padding: .45rem .6rem; }
+@media (max-height: 700px) {
+  body.checklist-parada .vista-caminhao { height: min(24vh, 148px); }
+  body.checklist-parada .peca-btn { min-height: 42px; font-size: 14px; padding: .35rem .4rem; }
+  body.checklist-parada main { padding-bottom: 4.3rem; }
+  body.checklist-parada .acoes { padding: .3rem .5rem .5rem; }
 }
 
 body.motorista main { max-width: 480px; }
@@ -193,5 +257,7 @@ body.motorista #novo { min-height: 64px; font-size: 1.2rem; }
     --muted: #c5d1c4;
   }
   input, select, textarea, .item, .peca-btn, button.secundario { background: #1c281d; color: #f4f7f2; }
+  .sn button { background: #1c281d; color: #f4f7f2; }
+  .sn button.marcado { background: var(--verde-2); color: #fff; }
   .linha-tempo li { background: #243326; color: #d5e0d4; }
 }

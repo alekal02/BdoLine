@@ -320,16 +320,47 @@ function salvarFoto(bdoId, nome, dataUrl) {
   return `/uploads/${arquivo}`;
 }
 
+function gravarFotoCampo(bdoId, nome, valor) {
+  if (!valor) return '';
+  if (String(valor).startsWith('data:')) return salvarFoto(bdoId, nome, valor) || '';
+  return String(valor);
+}
+
+function extrairFotosInspecao(bdoId, insp, prefixo) {
+  if (!insp) return;
+  const defeitos = insp.defeitos && typeof insp.defeitos === 'object' ? insp.defeitos : {};
+  const vivos = [];
+  for (const [peca, reg] of Object.entries(defeitos)) {
+    if (!reg || typeof reg !== 'object') continue;
+    if (reg.foto) {
+      reg.foto = gravarFotoCampo(bdoId, `${prefixo}-${peca}`, reg.foto);
+      if (reg.foto) vivos.push(reg.foto);
+    }
+  }
+  if (insp.foto_data) {
+    insp.foto = gravarFotoCampo(bdoId, prefixo, insp.foto_data) || vivos[0] || '';
+    delete insp.foto_data;
+  } else if (vivos[0]) {
+    insp.foto = vivos[0];
+  } else {
+    insp.foto = '';
+  }
+  const manter = new Set(vivos.concat(insp.foto ? [insp.foto] : []));
+  try {
+    for (const nome of fs.readdirSync(config.uploadsDir)) {
+      if (!nome.startsWith(`${bdoId}-${prefixo}`)) continue;
+      const caminho = `/uploads/${nome}`;
+      if (![...manter].some((f) => String(f).endsWith(nome) || f === caminho)) {
+        fs.unlinkSync(path.join(config.uploadsDir, nome));
+      }
+    }
+  } catch { /* pasta ainda vazia */ }
+}
+
 function extrairFotos(bdoId, payload) {
   const copia = structuredClone(payload || {});
-  if (copia.inspecao_saida?.foto_data) {
-    copia.inspecao_saida.foto = salvarFoto(bdoId, 'insp-saida', copia.inspecao_saida.foto_data);
-    delete copia.inspecao_saida.foto_data;
-  }
-  if (copia.inspecao_chegada?.foto_data) {
-    copia.inspecao_chegada.foto = salvarFoto(bdoId, 'insp-chegada', copia.inspecao_chegada.foto_data);
-    delete copia.inspecao_chegada.foto_data;
-  }
+  extrairFotosInspecao(bdoId, copia.inspecao_saida, 'insp-saida');
+  extrairFotosInspecao(bdoId, copia.inspecao_chegada, 'insp-chegada');
   for (const [i, viagem] of (copia.viagens || []).entries()) {
     if (viagem?.ticket?.foto_data) {
       viagem.ticket.foto = salvarFoto(bdoId, `ticket-${i + 1}`, viagem.ticket.foto_data);
@@ -479,7 +510,9 @@ function alertasInspecao(payload = {}) {
     const ruins = temDefeito(insp);
     if (!ruins.length) continue;
     alertas.push(`Inspeção de ${nome}: ${ruins.join(', ')}.`);
-    if (!insp.foto && !insp.foto_data && !String(insp.obs_defeito || '').trim()) {
+    const fotosDef = Object.values(insp.defeitos || {}).some((d) => d?.foto);
+    const obsDef = Object.values(insp.defeitos || {}).some((d) => String(d?.obs || '').trim());
+    if (!insp.foto && !insp.foto_data && !fotosDef && !obsDef && !String(insp.obs_defeito || '').trim()) {
       alertas.push(`Inspeção de ${nome}: defeito sem foto nem observação.`);
     }
   }

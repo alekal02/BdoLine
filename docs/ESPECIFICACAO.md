@@ -82,6 +82,7 @@ Esperado: 91 km, 7 h de horímetro, 1 viagem, 8,24 t.
 1. Base, colaboradores, login, BDO, inspeção e ticket. Local. (feita)
 2. Fluxo automático pelo rastreio: garagem, rota, aterro, viagens, ticket e próximo destino (seção 11).
 3. Checklist 3D e visual novo do app do motorista (seção 15).
+   3B. Telas simples da viagem (seção 16).
 4. Mapa da rota com o que falta coletar, somando todos os caminhões (seção 12).
 5. Navegação com voz (seção 13).
 6. Painel do Tráfego, PDF e Excel.
@@ -154,7 +155,22 @@ Regra geral: nunca corrigir nem apagar um dado sozinho. Marcar, perguntar ou avi
 - Meta: checklist sem defeito em até 1 minuto, com uma mão. Botões de no mínimo 56 px, letra de no mínimo 18 px, alto contraste para sol e noite, ícone junto do texto.
 - Lado esquerdo é o lado do motorista: olhando para ele, a frente do caminhão fica à esquerda da tela. Vale para 3D e 2D.
 - Eixo traseiro com rodado duplo: no pneu traseiro, perguntar "de dentro" ou "de fora".
+- O modelo 3D pronto e aprovado está em docs/modelo3d/checklist3d.js: usar como está, sem redesenhar.
+- Tipo pela placa: truck (6x2, dois eixos traseiros) = VCK0D86, VBB5G81, VBD5E96, VBE5G52, VCE0E14, SCN4B49, SCN2I79. Os demais da coleta são toco (4x2).
+- Truck tem 2 pneus a mais no checklist: `pneu_ue` e `pneu_ud` (último eixo). Vale também para o 2D.
 - Modelo do caminhão: cabine avançada (sem capô), para-brisa inclinado, caçamba compactadora arredondada, compactador traseiro inclinado, rodas redondas com calota, faróis e lanternas reconhecíveis, sombra no chão. O caminhão mantém as cores próprias; só o contorno ou o brilho da peça da parada pulsa em amarelo. Desenho ocupando pelo menos 40% da altura da tela, fundo claro em degradê.
 - Tela inicial do BDO: só placa e rota. Data, turno e prefixo entram sozinhos e podem ser corrigidos.
 - Funciona sem internet e em Android simples. Sem suporte a 3D ou se ficar lento: trocar sozinho por desenho 2D com as mesmas paradas.
 - O mesmo visual vale para o app do motorista inteiro: uma ação por tela, linha do tempo da viagem no topo e o próximo passo sempre em destaque.
+
+## 16. Telas simples da viagem
+Regra: o motorista só digita o que o rastreio não sabe. O resto aparece pronto, com um link "Corrigir" que abre o formulário completo atual. Nenhum campo gravado muda; o PDF e a verificação continuam iguais.
+- **Tela "Agora"**: depois do checklist, uma tela só, que troca sozinha pelo rastreio: Na garagem > Indo para a rota > Na rota > Indo para o aterro > No aterro > Escolher destino > Voltando para a base > Na base. Mostra rota, hora de início da etapa e o único botão que importa naquele momento. Sem rastreio: mostrar "sem dado" e um botão para o motorista avançar a etapa, gravando a origem como motorista.
+- **Equipe**: "Mesma equipe do último BDO?" com os nomes e um botão Sim. Não: busca por nome, um campo só, e os escolhidos viram etiquetas (até 4 coletores e 1 fiscal). Troca de equipe fica no "Corrigir".
+- **Saída**: só km do painel e horímetro, com teclado numérico. Horário automático.
+- **Ticket**: foto primeiro; depois nº, peso de entrada e peso de saída. O líquido é calculado e o motorista confirma: "8.240 kg, igual ao ticket?". Placa, motorista, rota, produto, fornecedor, cliente e tipo de carga entram sozinhos, repetindo o último ticket confirmado da placa. Horários de entrada e saída vêm do rastreio e podem ser corrigidos.
+- **Almoço**: botão "Comecei o almoço" / "Voltei do almoço" na tela "Agora". Opcional.
+- **Chegada**: horímetro; km já calculado, só confirmar. Depois o checklist.
+- **Fechamento** em uma tela: "Algum problema mecânico?" e "Serviço concluído?" com Sim/Não. Sim no primeiro abre direção, freios, hidráulico, outro e descrição. Não no segundo pede justificativa. Assinatura e Enviar na mesma tela.
+- Sem "Etapa X de 12". Datas em dia/mês/ano e horas em 24 h.
+- Meta: fora do checklist, no máximo 8 toques e 5 números digitados por dia com uma viagem.

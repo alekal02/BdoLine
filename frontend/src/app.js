@@ -6,7 +6,7 @@ import { marcarDono, pertenceAoMotorista } from './isolamento.js';
 import { falhaDeRede } from './envio.js';
 import { filtrarPorNome, filtrarTrafego } from './busca.js';
 import { perguntasMotorista, mesmoHorario } from './verificacao.js';
-import { htmlChecklist, montarChecklist, inspecaoTemDefeitoCampos } from './checklist.js';
+import { htmlChecklist, montarChecklist, inspecaoTemDefeitoCampos, defeitosPendentes, textoLiberacao, tipoDaPlaca } from './checklist.js';
 
 const app = document.querySelector('#app');
 let token = localStorage.getItem('bdoline_token') || '';
@@ -54,6 +54,13 @@ function agoraLocal() {
 
 function hojeBrt() {
   return agoraLocal().slice(0, 10);
+}
+
+function turnoAgora() {
+  const h = Number(agoraLocal().slice(11, 13));
+  if (h >= 4 && h < 12) return 'manha';
+  if (h >= 12 && h < 18) return 'tarde';
+  return 'noite';
 }
 
 function esc(valor) {
@@ -412,7 +419,7 @@ function bdoVazio() {
       roteiro: '',
       rota_mapa: '',
       data: hojeBrt(),
-      turno: '',
+      turno: turnoAgora(),
       motorista_id: usuario?.colaborador_id,
       motorista_matricula: usuario?.matricula || '',
       motorista_nome: usuario?.nome,
@@ -443,7 +450,7 @@ function inspecaoVazia() {
     pneu_careca: null, pneu_avariado: null, pneu_posicao: '',
     abastecido: null, lavado: null,
     foto_data: '', obs_defeito: '',
-    pecas: {}, pneus: {}, paradas: {},
+    pecas: {}, pneus: {}, pneu_lado: {}, defeitos: {}, paradas: {},
   };
 }
 
@@ -751,6 +758,7 @@ function desenharPasso() {
   document.body.classList.toggle('motorista', usuario?.papel !== 'trafego');
   checklistCtl?.destruir?.();
   checklistCtl = null;
+  document.body.classList.remove('checklist-parada', 'painel-aberto');
   const nome = PASSOS[passo];
   const soLeitura = bdo.status === 'enviado';
   const erroEnvio = bdo.erro_envio ? `<p class="erro">${esc(bdo.erro_envio)}</p>` : '';
@@ -796,6 +804,17 @@ function desenharPasso() {
       soLeitura,
       lerArquivo,
       onMudou: () => persistir(),
+      placa: bdo.payload.placa,
+      onFase: (fase, painelAberto) => {
+        document.body.classList.toggle('checklist-parada', fase === 'paradas');
+        document.body.classList.toggle('painel-aberto', Boolean(painelAberto));
+        const seguir = app.querySelector('#seguir');
+        const acoes = app.querySelector('.acoes');
+        if (seguir) seguir.hidden = fase === 'paradas' || Boolean(painelAberto);
+        if (acoes) acoes.classList.toggle('unica', fase === 'paradas' || Boolean(painelAberto));
+        if (painelAberto && acoes) acoes.hidden = true;
+        else if (acoes) acoes.hidden = false;
+      },
     }).then((ctl) => { checklistCtl = ctl; }).catch(() => { checklistCtl = null; });
   }
   hidratarFotos();
@@ -853,20 +872,25 @@ function desenharPasso() {
 
 function telaCabecalho(ro) {
   const p = bdo.payload;
+  if (!p.data) p.data = hojeBrt();
+  if (!p.turno) p.turno = turnoAgora();
   const opcoes = cache.ativos.map((a) => `<option value="${esc(a.placa)}" ${p.placa === a.placa ? 'selected' : ''}>${esc(a.rotulo)}</option>`).join('');
+  const turnoRot = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite' }[p.turno] || p.turno;
   return `
-    <label>Ativo fixo<select id="ativo" ${ro ? 'disabled' : ''}><option value="">Escolha</option>${opcoes}</select></label>
-    <label>Placa<input id="placa" value="${p.placa || ''}" ${ro ? 'disabled' : ''}></label>
-    <label>Roteiro do ticket<input id="roteiro" value="${p.roteiro || ''}" placeholder="02D16" ${ro ? 'disabled' : ''}></label>
-    <label>Rota do mapa<select id="rota_mapa" ${ro ? 'disabled' : ''}><option value="">Escolha</option>${(cache.rotas || []).map((r) => `<option value="${esc(r.codigo)}" ${p.rota_mapa === r.codigo ? 'selected' : ''}>${esc(r.codigo)} · ${esc(r.nome || '')}</option>`).join('')}</select></label>
-    <label>Data<input id="data" type="date" value="${p.data || ''}" ${ro ? 'disabled' : ''}></label>
-    <label>Turno<select id="turno" ${ro ? 'disabled' : ''}>
-      <option value="">Escolha</option>
-      <option value="manha" ${p.turno === 'manha' ? 'selected' : ''}>Manhã</option>
-      <option value="tarde" ${p.turno === 'tarde' ? 'selected' : ''}>Tarde</option>
-      <option value="noite" ${p.turno === 'noite' ? 'selected' : ''}>Noite</option>
-    </select></label>
-    <p class="aviso">Rastreio sugere horários. Km e horímetro só vêm se a API entregar; senão o motorista informa. Código 02D16 e rota do mapa ficam os dois, sem equivalência automática.</p>
+    <label>Placa<select id="placa" ${ro ? 'disabled' : ''}><option value="">Escolha a placa</option>${opcoes}</select></label>
+    <label>Rota<select id="rota_mapa" ${ro ? 'disabled' : ''}><option value="">Escolha a rota</option>${(cache.rotas || []).map((r) => `<option value="${esc(r.codigo)}" ${p.rota_mapa === r.codigo ? 'selected' : ''}>${esc(r.codigo)} · ${esc(r.nome || '')}</option>`).join('')}</select></label>
+    <p class="aviso" id="auto-cab">Prefixo ${esc(p.ativo || '—')} · ${esc(p.data)} · ${esc(turnoRot)} · ${esc(tipoDaPlaca(p.placa) === 'truck' ? 'truck' : (p.placa ? 'toco' : ''))}</p>
+    <details class="corrigir-cab">
+      <summary>Corrigir data, turno e prefixo</summary>
+      <label>Prefixo<input id="ativo" value="${esc(p.ativo || '')}" ${ro ? 'disabled' : ''}></label>
+      <label>Data<input id="data" type="date" value="${p.data || ''}" ${ro ? 'disabled' : ''}></label>
+      <label>Turno<select id="turno" ${ro ? 'disabled' : ''}>
+        <option value="manha" ${p.turno === 'manha' ? 'selected' : ''}>Manhã</option>
+        <option value="tarde" ${p.turno === 'tarde' ? 'selected' : ''}>Tarde</option>
+        <option value="noite" ${p.turno === 'noite' ? 'selected' : ''}>Noite</option>
+      </select></label>
+      <label>Roteiro do ticket<input id="roteiro" value="${p.roteiro || ''}" placeholder="02D16" ${ro ? 'disabled' : ''}></label>
+    </details>
   `;
 }
 
@@ -938,7 +962,7 @@ function avisarDefeito(nome) {
   const chave = nome === 'insp-saida' ? 'inspecao_saida' : 'inspecao_chegada';
   const insp = bdo.payload[chave];
   if (!inspecaoTemDefeito(insp)) return false;
-  if (insp.foto_data || insp.foto || String(insp.obs_defeito || '').trim()) return false;
+  if (!defeitosPendentes(insp, tipoDaPlaca(bdo.payload.placa)).length) return false;
   if (bdo.avisoDefeito === nome) return false;
   bdo.avisoDefeito = nome;
   const el = app.querySelector('#aviso-defeito');
@@ -1083,6 +1107,7 @@ function telaResumo() {
       <div>Toneladas<strong>${tons ? tons.toFixed(2).replace('.', ',') : '—'}</strong></div>
     </div>
     <p class="aviso">${p.ativo} · ${p.placa} · ${p.roteiro} · ${p.data} · ${p.turno}</p>
+    <p class="liberacao">${esc(textoLiberacao(p.inspecao_saida || {}, tipoDaPlaca(p.placa)))}</p>
   `;
 }
 
@@ -1098,13 +1123,20 @@ function ligarCampos(nome, ro) {
     });
   }
   if (nome === 'cabecalho' && !ro) {
-    app.querySelector('#ativo').onchange = () => {
-      const a = cache.ativos.find((x) => x.placa === app.querySelector('#ativo').value);
-      if (a) app.querySelector('#placa').value = a.placa;
-    };
     app.querySelector('#placa').onchange = () => {
-      const a = cache.ativos.find((x) => x.placa === String(app.querySelector('#placa').value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
-      if (a) app.querySelector('#ativo').value = a.placa;
+      const placa = String(app.querySelector('#placa').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const a = cache.ativos.find((x) => x.placa === placa);
+      if (a) {
+        bdo.payload.placa = a.placa;
+        bdo.payload.ativo = a.prefixo || '';
+        const ativo = app.querySelector('#ativo');
+        if (ativo) ativo.value = a.prefixo || '';
+      }
+      const auto = app.querySelector('#auto-cab');
+      if (auto) {
+        const turnoRot = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite' }[bdo.payload.turno] || bdo.payload.turno;
+        auto.textContent = `Prefixo ${bdo.payload.ativo || '—'} · ${bdo.payload.data} · ${turnoRot} · ${placa ? tipoDaPlaca(placa) : ''}`;
+      }
     };
   }
   app.querySelectorAll('[data-sn]').forEach((box) => {
@@ -1142,10 +1174,45 @@ function ligarCampos(nome, ro) {
 }
 
 function lerArquivo(file) {
-  return new Promise((resolve) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result);
-    r.readAsDataURL(file);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const max = 1280;
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (w > max || h > max) {
+        const s = Math.min(max / w, max / h);
+        w = Math.max(1, Math.round(w * s));
+        h = Math.max(1, Math.round(h * s));
+      }
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const tentar = (larg, alt, qualidade) => {
+        canvas.width = larg;
+        canvas.height = alt;
+        ctx.drawImage(img, 0, 0, larg, alt);
+        return canvas.toDataURL('image/jpeg', qualidade);
+      };
+      let q = 0.82;
+      let data = tentar(w, h, q);
+      while (data.length * 0.75 > 300 * 1024 && q > 0.45) {
+        q -= 0.08;
+        data = tentar(w, h, q);
+      }
+      while (data.length * 0.75 > 300 * 1024 && w > 640) {
+        w = Math.round(w * 0.85);
+        h = Math.round(h * 0.85);
+        data = tentar(w, h, 0.7);
+      }
+      resolve(data);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Não foi possível ler a foto.'));
+    };
+    img.src = url;
   });
 }
 
@@ -1219,13 +1286,14 @@ function coletar(nome) {
   const p = bdo.payload;
   if (nome === 'cabecalho') {
     p.placa = String(app.querySelector('#placa').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const escolhido = cache.ativos.find((x) => x.placa === (app.querySelector('#ativo').value || p.placa));
-    p.ativo = escolhido?.prefixo || '';
+    const escolhido = cache.ativos.find((x) => x.placa === p.placa);
+    const prefixoCorrigido = String(app.querySelector('#ativo')?.value || '').trim();
+    p.ativo = prefixoCorrigido || escolhido?.prefixo || p.ativo || '';
     if (escolhido) p.placa = escolhido.placa;
-    p.roteiro = app.querySelector('#roteiro').value;
     p.rota_mapa = app.querySelector('#rota_mapa')?.value || '';
-    p.data = app.querySelector('#data').value;
-    p.turno = app.querySelector('#turno').value;
+    p.roteiro = String(app.querySelector('#roteiro')?.value || p.roteiro || p.rota_mapa || '').trim();
+    p.data = app.querySelector('#data')?.value || p.data || hojeBrt();
+    p.turno = app.querySelector('#turno')?.value || p.turno || turnoAgora();
     if (p.viagens?.[0] && !p.viagens[0].rota_mapa) p.viagens[0].rota_mapa = p.rota_mapa;
   }
   if (nome === 'equipe') {

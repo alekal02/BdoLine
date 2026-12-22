@@ -1,7 +1,13 @@
 import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
-const origem = fs.readFileSync('C:/Projetos/Soltura/backend/.env', 'utf8');
-const destinoPath = 'c:/Projetos/BDOLine/env/.env';
+const aqui = path.dirname(fileURLToPath(import.meta.url));
+const projeto = path.join(aqui, '..', '..');
+const origemPath = path.join(projeto, '..', 'soltura', 'backend', '.env');
+const destinoPath = path.join(projeto, 'env', '.env');
+
+const origem = fs.readFileSync(origemPath, 'utf8');
 let destino = fs.readFileSync(destinoPath, 'utf8').replace(/\r\n/g, '\n');
 const chaves = [
   'FULLTRACK_BASE_URL',

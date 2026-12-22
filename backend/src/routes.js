@@ -6,6 +6,7 @@ import { all, get, run, transaction } from './db.js';
 import {
   autenticarMotorista,
   autenticarTrafego,
+  buscarColaboradorMotorista,
   assinar,
   exigirAuth,
   exigirMotorista,
@@ -64,8 +65,25 @@ router.post('/auth/trafego', async (req, res) => {
   res.json({ token: assinar(usuario), usuario });
 });
 
+router.get('/auth/motoristas', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 3) return res.json([]);
+  const { normalizarTexto } = await import('./funcionarios.js');
+  const alvo = normalizarTexto(q);
+  const rows = await all(
+    `SELECT id, nome, cargo, matricula, pin_hash, ativo, primeiro_acesso_liberado
+     FROM colaboradores WHERE ativo = 1 AND primeiro_acesso_liberado = 1`,
+  );
+  const lista = rows
+    .filter((row) => /motorista/i.test(row.cargo || ''))
+    .filter((row) => normalizarTexto(row.nome).includes(alvo))
+    .slice(0, 8)
+    .map((row) => ({ id: row.id, nome: row.nome }));
+  res.json(lista);
+});
+
 router.post('/auth/motorista', async (req, res) => {
-  const resultado = await autenticarMotorista(req.body?.matricula, req.body?.pin);
+  const resultado = await autenticarMotorista(req.body?.matricula, req.body?.pin, req.body?.colaborador_id);
   if (resultado.erro) return res.status(401).json({ erro: resultado.erro });
   if (resultado.precisaPin) {
     return res.json({
@@ -78,11 +96,17 @@ router.post('/auth/motorista', async (req, res) => {
 });
 
 router.post('/auth/primeiro-acesso', async (req, res) => {
-  const matricula = String(req.body?.matricula || '').trim();
+  const matricula = String(req.body?.matricula || req.body?.nome || '').trim();
   const pin = String(req.body?.pin || '').trim();
   if (!/^\d{4,8}$/.test(pin)) return res.status(400).json({ erro: 'PIN deve ter 4 a 8 dígitos.' });
-  const colab = await get('SELECT * FROM colaboradores WHERE matricula = ?', [matricula]);
-  if (!colab || !colab.ativo) return res.status(404).json({ erro: 'Matrícula não encontrada.' });
+  const achado = await buscarColaboradorMotorista({
+    matricula,
+    nome: req.body?.nome,
+    colaboradorId: req.body?.colaborador_id,
+  });
+  if (achado?.erro) return res.status(400).json({ erro: achado.erro });
+  const colab = achado;
+  if (!colab || !colab.ativo) return res.status(404).json({ erro: 'Motorista não encontrado.' });
   if (!colab.primeiro_acesso_liberado) return res.status(403).json({ erro: 'Primeiro acesso ainda não liberado.' });
   if (colab.pin_hash) return res.status(409).json({ erro: 'PIN já criado. Use o login.' });
   await run('UPDATE colaboradores SET pin_hash = ? WHERE id = ?', [bcrypt.hashSync(pin, 10), colab.id]);
@@ -121,6 +145,14 @@ router.get('/rastreio/pulso', async (req, res) => {
   }
 });
 
+function pulsosReplayLocal(placa, dia, ate) {
+  if (config.nodeEnv === 'production') return null;
+  const arquivo = path.join(config.rootDir, 'data', `replay-${normPlaca(placa)}-${dia}.json`);
+  if (!fs.existsSync(arquivo)) return [];
+  const pulsos = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+  return ate ? pulsos.filter((p) => String(p.em) <= ate) : pulsos;
+}
+
 router.get('/rastreio/jornada', async (req, res) => {
   try {
     const placa = String(req.query.placa || '');
@@ -128,7 +160,12 @@ router.get('/rastreio/jornada', async (req, res) => {
     const ate = String(req.query.ate || '');
     if (!placa || !dia) return res.status(400).json({ erro: 'Informe placa e data.' });
     const turno = String(req.query.turno || '');
-    const pulsos = await pulsosDoTurno(placa, dia, turno, ate || undefined);
+    const { lerRelogioFalso } = await import('./rastreio-falso.js');
+    if (lerRelogioFalso()?.offline) {
+      return res.json({ sem_dado: true, api_fora: true, motivo: 'sem dado', analise: analisarPulsos([]) });
+    }
+    const replay = String(req.query.replay || '') === '1' ? pulsosReplayLocal(placa, dia, ate) : null;
+    const pulsos = replay || await pulsosDoTurno(placa, dia, turno, ate || undefined);
     if (!pulsos.length) return res.json({ sem_dado: true, motivo: 'sem pulso', analise: analisarPulsos([]) });
     const analise = anexarOdometros(
       analisarPulsos(pulsos, { dia, rota_mapa: req.query.rota_mapa, turno }),
@@ -137,7 +174,7 @@ router.get('/rastreio/jornada', async (req, res) => {
     const aviso = conferirDestino(analise, req.query.rota_mapa);
     res.json({ sem_dado: false, pulsos: pulsos.length, analise, aviso_rota: aviso });
   } catch (err) {
-    res.json({ sem_dado: true, motivo: err.message || 'sem dado', analise: analisarPulsos([]) });
+    res.json({ sem_dado: true, api_fora: true, motivo: err.message || 'sem dado', analise: analisarPulsos([]) });
   }
 });
 
@@ -187,8 +224,20 @@ router.get('/rastreio/estado/:id', async (req, res) => {
   if (req.usuario.papel === 'motorista' && row.motorista_matricula !== req.usuario.matricula) {
     return res.status(403).json({ erro: 'Este BDO é de outro motorista.' });
   }
+  const { lerRelogioFalso } = await import('./rastreio-falso.js');
+  if (lerRelogioFalso()?.offline) {
+    const estadoOff = await estadoAcompanhamento(row.id);
+    const atualOff = await get('SELECT payload FROM bdos WHERE id = ?', [row.id]);
+    return res.json({
+      api_fora: true,
+      sem_dado: true,
+      analise: estadoOff?.analise ? JSON.parse(estadoOff.analise) : analisarPulsos([]),
+      payload: JSON.parse(atualOff?.payload || row.payload || '{}'),
+      atualizado_em: estadoOff?.atualizado_em || null,
+    });
+  }
   let estado = await estadoAcompanhamento(row.id);
-  if (!estado && row.status !== 'enviado') {
+  if (row.status !== 'enviado') {
     try { await acompanharBdo(row); } catch { /* sem rastreio agora */ }
     estado = await estadoAcompanhamento(row.id);
   }

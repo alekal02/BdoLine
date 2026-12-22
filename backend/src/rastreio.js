@@ -24,6 +24,8 @@ import {
 const TRABALHO_MS = 10 * 60 * 1000;
 const TRABALHO_KM = 1;
 const GAP_MS = 10 * 60 * 1000;
+const PARADO_OFF_MS = 5 * 60 * 1000;
+const VEL_PARADO = 3;
 
 export function carregarCercas() {
   const versionado = path.join(config.rootDir, 'geo', 'cercas.json');
@@ -173,6 +175,21 @@ function dentroRota(codigo, ponto) {
   return Boolean(rota && rotaContem(rota, ponto.lat, ponto.lon));
 }
 
+function paradoDesligado(ponto) {
+  return Number(ponto?.vel || 0) <= VEL_PARADO && Number(ponto?.ign) === 0;
+}
+
+function tempoTrabalhoMs(bloco) {
+  let ms = 0;
+  for (let i = 1; i < bloco.length; i += 1) {
+    const dt = emMs(bloco[i].em) - emMs(bloco[i - 1].em);
+    if (dt <= 0) continue;
+    if (paradoDesligado(bloco[i - 1]) && paradoDesligado(bloco[i])) continue;
+    ms += dt;
+  }
+  return ms;
+}
+
 function visitasTrabalhoRota(pontos, codigo) {
   const rota = acharRotaMapa(codigo);
   if (!rota) return [];
@@ -180,9 +197,10 @@ function visitasTrabalhoRota(pontos, codigo) {
   let inicio = null;
   let ultimoDentro = null;
   let bloco = [];
+  let offDesde = null;
   const fechar = () => {
     if (!inicio || !ultimoDentro) return;
-    const dur = emMs(ultimoDentro.em) - emMs(inicio.em);
+    const dur = tempoTrabalhoMs(bloco);
     const kmOdo = kmEntrePulsos(inicio, ultimoDentro);
     const km = kmOdo != null ? kmOdo : kmHaversine(bloco);
     if (dur >= TRABALHO_MS && km >= TRABALHO_KM) {
@@ -197,15 +215,27 @@ function visitasTrabalhoRota(pontos, codigo) {
     inicio = null;
     ultimoDentro = null;
     bloco = [];
+    offDesde = null;
   };
   for (const ponto of pontos) {
     const dentro = rotaContem(rota, ponto.lat, ponto.lon);
     if (dentro) {
+      if (inicio && ultimoDentro && emMs(ponto.em) - emMs(ultimoDentro.em) >= GAP_MS) fechar();
+      if (paradoDesligado(ponto)) {
+        if (offDesde == null) offDesde = emMs(ponto.em);
+        if (emMs(ponto.em) - offDesde > PARADO_OFF_MS) {
+          fechar();
+          continue;
+        }
+      } else {
+        offDesde = null;
+      }
       if (!inicio) inicio = ponto;
       ultimoDentro = ponto;
       bloco.push(ponto);
       continue;
     }
+    offDesde = null;
     if (inicio && ultimoDentro && emMs(ponto.em) - emMs(ultimoDentro.em) < GAP_MS) continue;
     fechar();
   }
@@ -327,7 +357,10 @@ export function analisarPulsos(pulsos, opcoes = {}) {
   const codigoMapa = String(opcoes.rota_mapa || '').trim().toUpperCase();
   const rotaInformada = acharRotaMapa(codigoMapa);
   const viagens = [];
-  const nViagens = saida ? Math.max(visitasAterro.length, 1) : 0;
+  const ultimoAterro = visitasAterro.at(-1);
+  const nViagens = !saida
+    ? 0
+    : Math.max(visitasAterro.length + (ultimoAterro?.saida && !retorno ? 1 : 0), 1);
   for (let i = 0; i < nViagens; i += 1) {
     const ini = i === 0 ? saida : (visitasAterro[i - 1]?.saida || saida);
     const fim = visitasAterro[i]?.entrada || retorno || janela.fim;
@@ -336,10 +369,18 @@ export function analisarPulsos(pulsos, opcoes = {}) {
     const principal = principalDaViagem(trabalhadas);
     const rotaViagem = String(opcoes.rotas_viagem?.[i] || (i === 0 ? codigoMapa : '') || principal?.codigo || '').trim().toUpperCase();
     const visitasSetor = rotaViagem ? visitasTrabalhoRota(fatia, rotaViagem) : [];
+    const rotasViagem = trabalhadas.map((r) => ({
+      codigo: r.codigo,
+      entrada: r.entrada,
+      saida: r.saida,
+      minutos: r.minutos,
+      km: r.km,
+    })).sort((a, b) => String(a.entrada).localeCompare(String(b.entrada)));
     viagens.push({
       rota_mapa: rotaViagem || null,
       rota_principal: principal?.codigo || null,
       rotas_trabalhadas: trabalhadas,
+      rotas: rotasViagem,
       setor: setorUnico(visitasSetor, rotaViagem),
       aterro: visitasAterro[i] || null,
     });
@@ -376,6 +417,13 @@ export function analisarPulsos(pulsos, opcoes = {}) {
       rota_principal: vg.rota_principal,
       rotas_trabalhadas: vg.rotas_trabalhadas.map((r) => r.codigo),
       rotas_minutos: vg.rotas_trabalhadas.map((r) => ({ codigo: r.codigo, minutos: r.minutos, km: r.km })),
+      rotas: (vg.rotas || []).map((r) => ({
+        codigo: r.codigo,
+        entrada: marcaHora(r.entrada),
+        saida: marcaHora(r.saida),
+        minutos: r.minutos || 0,
+        km: r.km || 0,
+      })),
       setor: vg.setor ? {
         entrada: marcaHora(vg.setor.entrada),
         saida: marcaHora(vg.setor.saida),
@@ -494,6 +542,14 @@ export function aplicarRastreioNoPayload(payload, analise) {
     const setor = vg?.setor || (i === 0 ? analise.visitas_setor[0] : analise.visitas_setor[i]);
     const aterro = vg?.aterro || analise.visitas_aterro[i];
     if (vg?.rota_mapa && !viagens[i].rota_mapa) viagens[i].rota_mapa = vg.rota_mapa;
+    if (vg?.rotas?.length) {
+      viagens[i].rotas = vg.rotas.map((r) => ({
+        codigo: r.codigo,
+        minutos: r.minutos || 0,
+        chegada_hora: { rastreio: r.entrada?.valor || null, motorista: r.entrada?.valor || '', origem: r.entrada?.valor ? 'rastreio' : 'sem_dado' },
+        saida_hora: { rastreio: r.saida?.valor || null, motorista: r.saida?.valor || '', origem: r.saida?.valor ? 'rastreio' : 'sem_dado' },
+      }));
+    }
     if (setor) {
       aplicarCampo(viagens[i].setor.chegada_hora, setor.entrada);
       aplicarCampo(viagens[i].setor.saida_hora, setor.saida);
@@ -569,6 +625,9 @@ export function janelaBusca(dia, turno) {
 }
 
 export async function pulsosIntervalo(placa, inicioIso, fimIso) {
+  const { pulsosFalsos } = await import('./rastreio-falso.js');
+  const falsos = pulsosFalsos(placa, inicioIso, fimIso);
+  if (falsos) return falsos;
   const token = await tokenFulltrack();
   const veiculos = await listarVeiculos(token);
   const veiculo = acharVeiculo(veiculos, placa);
@@ -581,6 +640,18 @@ export async function pulsosDoTurno(placa, dia, turno, ateIso) {
   const janela = janelaTurno(dia, turno || 'manha');
   const inicio = janela.inicio || `${dia}T00:00:00`;
   const fim = ateIso || janela.fim || `${dia}T23:59:59`;
+  const { lerRelogioFalso, pulsosFalsos } = await import('./rastreio-falso.js');
+  const relogio = lerRelogioFalso();
+  if (relogio) {
+    if (relogio.offline) {
+      const err = new Error('sem dado');
+      err.apiFora = true;
+      throw err;
+    }
+    const pulsos = pulsosFalsos(placa, inicio, fim) || [];
+    cachePulsos.set(chaveCache(placa), pulsos);
+    return pulsos;
+  }
   const cached = pulsosEmCache(placa).filter((p) => p.em >= inicio && p.em <= fim);
   const ultimo = cached.at(-1)?.em;
   const buscarDe = ultimo || inicio;
@@ -601,6 +672,18 @@ export async function pulsosDoDia(placa, dia, ateIso) {
 
 export async function pulsosNovos(placa, dia, turno) {
   const janela = janelaTurno(dia, turno);
+  const { lerRelogioFalso, pulsosFalsos } = await import('./rastreio-falso.js');
+  const relogio = lerRelogioFalso();
+  if (relogio) {
+    if (relogio.offline) {
+      const err = new Error('sem dado');
+      err.apiFora = true;
+      throw err;
+    }
+    const pulsos = pulsosFalsos(placa, janela.inicio, janela.fim) || [];
+    cachePulsos.set(chaveCache(placa), pulsos);
+    return pulsos;
+  }
   const cached = pulsosEmCache(placa);
   const noTurno = cached.filter((p) => (!janela.inicio || p.em >= janela.inicio) && (!janela.fim || p.em <= janela.fim));
   const inicio = noTurno.at(-1)?.em || janela.inicio;

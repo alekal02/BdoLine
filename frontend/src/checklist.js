@@ -298,14 +298,14 @@ export function htmlChecklist() {
 }
 
 export async function montarChecklist({
-  raiz, insp, saida, soLeitura, onMudou, lerArquivo, placa, onFase,
+  raiz, insp, saida, soLeitura, onMudou, lerArquivo, placa, onFase, inicio,
 }) {
   garantir(insp);
   const tipo = tipoDaPlaca(placa);
   const paradas = paradasDo(tipo);
   raiz.dataset.tipo = tipo;
-  let indice = 0;
-  let fase = 'paradas';
+  let indice = Math.max(0, Math.min(paradas.length - 1, Number(inicio?.indice) || 0));
+  let fase = ['paradas', 'perguntas', 'fim'].includes(inicio?.fase) ? inicio.fase : 'paradas';
   let vista = null;
   let modo = '2d';
 
@@ -343,7 +343,7 @@ export async function montarChecklist({
   }
 
   function avisarFase() {
-    onFase?.(fase, !painel.hidden);
+    onFase?.(fase, !painel.hidden, indice);
     window.scrollTo(0, 0);
     document.querySelector('main')?.scrollTo?.(0, 0);
   }
@@ -453,6 +453,11 @@ export async function montarChecklist({
       </div>
     `;
     avisarFase();
+    painel.querySelector('#obs-peca')?.addEventListener('input', () => {
+      reg.obs = painel.querySelector('#obs-peca').value;
+      sincronizarCampos(insp, tipo);
+      onMudou?.();
+    });
     painel.querySelector('#foto-peca').onchange = async (ev) => {
       const file = ev.target.files?.[0];
       if (!file || !lerArquivo) return;
@@ -598,9 +603,15 @@ export async function montarChecklist({
     else desenharParada();
   }
 
+  function desenharInicio() {
+    if (fase === 'fim') desenharFim();
+    else if (fase === 'perguntas') desenharPerguntas();
+    else desenharParada();
+  }
+
   const ok3d = await tentar3d();
   if (!ok3d) cair2d(forcar2d() ? (tipo === 'truck' ? 'Desenho 2D · truck' : 'Desenho 2D · toco') : 'Desenho 2D: este aparelho não usa 3D.');
-  else desenharParada();
+  else desenharInicio();
 
   return {
     destruir() { vista?.destruir(); },

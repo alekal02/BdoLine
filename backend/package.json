@@ -15,6 +15,9 @@
     "test:fase2-vivo": "node scripts/test-fase2-vivo.mjs",
     "test:secao14": "node scripts/test-secao14.mjs",
     "test:fase3": "node scripts/test-fase3.mjs",
+    "test:fase3b": "node scripts/test-fase3b.mjs",
+    "test:fase3b-fluxo": "node scripts/test-fase3b-fluxo.mjs",
+    "test:fase3b-tela": "node scripts/test-fase3b-tela.mjs",
     "replay:rastreio": "node scripts/replay-rastreio.mjs",
     "seed:teste": "node scripts/seed-teste.mjs",
     "seed:limpar": "node scripts/seed-limpar.mjs"

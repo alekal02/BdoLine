@@ -28,12 +28,58 @@ export async function autenticarTrafego(login, senha) {
   return { id: usuario.id, login: usuario.login, papel: 'trafego', nome: 'Tráfego' };
 }
 
-export async function autenticarMotorista(matricula, pin) {
-  const colab = await get(
-    `SELECT id, matricula, nome, cargo, pin_hash, ativo, primeiro_acesso_liberado
-     FROM colaboradores WHERE matricula = ?`,
-    [String(matricula || '').trim()],
-  );
+export async function buscarColaboradorMotorista({ matricula, nome, colaboradorId } = {}) {
+  const chave = String(matricula || nome || '').trim();
+  let colab = colaboradorId
+    ? await get(
+      `SELECT id, matricula, nome, cargo, pin_hash, ativo, primeiro_acesso_liberado
+       FROM colaboradores WHERE id = ?`,
+      [Number(colaboradorId)],
+    )
+    : await get(
+      `SELECT id, matricula, nome, cargo, pin_hash, ativo, primeiro_acesso_liberado
+       FROM colaboradores WHERE matricula = ?`,
+      [chave],
+    );
+  if (!colab && chave && !/^\d+$/.test(chave)) {
+    const { all } = await import('./db.js');
+    const { normalizarTexto } = await import('./funcionarios.js');
+    const alvo = normalizarTexto(chave);
+    const rows = await all(
+      `SELECT id, matricula, nome, cargo, pin_hash, ativo, primeiro_acesso_liberado
+       FROM colaboradores WHERE ativo = 1 AND primeiro_acesso_liberado = 1`,
+    );
+    const hits = rows.filter((row) => /motorista/i.test(row.cargo || '') && normalizarTexto(row.nome) === alvo);
+    if (hits.length === 1) colab = hits[0];
+    else if (hits.length > 1) return { erro: 'Há mais de um motorista com esse nome. Escolha na lista.' };
+  }
+  return colab || null;
+}
+
+export async function autenticarMotorista(matricula, pin, colaboradorId = null) {
+  const chave = String(matricula || '').trim();
+  let colab = colaboradorId
+    ? await get(
+      `SELECT id, matricula, nome, cargo, pin_hash, ativo, primeiro_acesso_liberado
+       FROM colaboradores WHERE id = ?`,
+      [Number(colaboradorId)],
+    )
+    : await get(
+      `SELECT id, matricula, nome, cargo, pin_hash, ativo, primeiro_acesso_liberado
+       FROM colaboradores WHERE matricula = ?`,
+      [chave],
+    );
+  if (!colab && chave && !/^\d+$/.test(chave)) {
+    const { all } = await import('./db.js');
+    const { normalizarTexto } = await import('./funcionarios.js');
+    const alvo = normalizarTexto(chave);
+    const rows = await all(
+      `SELECT id, matricula, nome, cargo, pin_hash, ativo, primeiro_acesso_liberado
+       FROM colaboradores WHERE ativo = 1 AND primeiro_acesso_liberado = 1`,
+    );
+    const hits = rows.filter((row) => /motorista/i.test(row.cargo || '') && normalizarTexto(row.nome) === alvo);
+    if (hits.length === 1) colab = hits[0];
+  }
   if (!colab || !colab.ativo) return { erro: 'Matrícula não encontrada.' };
   if (!colab.pin_hash) {
     if (!colab.primeiro_acesso_liberado) return { erro: 'Peça ao Tráfego para liberar o primeiro acesso.' };

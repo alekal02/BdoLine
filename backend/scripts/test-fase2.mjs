@@ -127,6 +127,8 @@ if (fs.existsSync(replay19)) {
   ok('19/12 garagem 15:42', perto(a.retorno_base?.valor, '2026-12-19T15:42:00'), a.retorno_base?.valor);
   ok('19/12 km rastreador 93', a.km?.valor === 93, String(a.km?.valor));
   ok('19/12 33BD sem aviso de rota', !conferirDestino(a, '33BD'));
+  ok('19/12 28BD não é rota trabalhada', !(a.rotas_trabalhadas || []).includes('28BD'), String(a.rotas_trabalhadas));
+  ok('19/12 uma linha por rota', (a.viagens?.[0]?.rotas || []).length === new Set((a.viagens?.[0]?.rotas || []).map((r) => r.codigo)).size, JSON.stringify(a.viagens?.[0]?.rotas));
   const cedo = pulsos.filter((p) => p.em <= '2026-12-19T07:05:00');
   const antes = analisarPulsos(cedo, { dia: '2026-12-19', turno: 'manha', rota_mapa: '33BD' });
   ok('antes da saída não preenche aterro 06:28', !antes.saida_base?.valor && !(antes.visitas_aterro || []).length, JSON.stringify(antes.visitas_aterro));
@@ -161,6 +163,14 @@ if (fs.existsSync(replay18)) {
     ...(a.viagens || []).flatMap((v) => v.rotas_trabalhadas || []),
   ]);
   ok('18/12 rotas 12AD e 13AD', rotas.has('12AD') && rotas.has('13AD'), [...rotas].join(','));
+  ok('18/12 66DN é trabalho, não só parada', rotas.has('66DN'), [...rotas].join(','));
+  const meio18 = analisarPulsos(pulsos.filter((p) => p.em <= '2026-12-18T13:20:00'), { dia: '2026-12-18', turno: 'manha', rota_mapa: '13AD' });
+  ok('18/12 2ª viagem abre depois do 1º aterro', (meio18.viagens || []).length >= 2, String((meio18.viagens || []).length));
+  ok('18/12 2ª viagem já tem rota às 13:20', (meio18.viagens?.[1]?.rotas || []).length > 0, JSON.stringify(meio18.viagens?.[1]?.rotas));
+  for (const [i, vg] of (a.viagens || []).entries()) {
+    const codigos = (vg.rotas || []).map((r) => r.codigo);
+    ok(`18/12 viagem ${i + 1} uma linha por rota`, codigos.length === new Set(codigos).size, codigos.join(','));
+  }
 } else {
   ok('replay 18/12 arquivo presente', false);
 }

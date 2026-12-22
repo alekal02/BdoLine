@@ -7,6 +7,11 @@ import { falhaDeRede } from './envio.js';
 import { filtrarPorNome, filtrarTrafego } from './busca.js';
 import { perguntasMotorista, mesmoHorario } from './verificacao.js';
 import { htmlChecklist, montarChecklist, inspecaoTemDefeitoCampos, defeitosPendentes, textoLiberacao, tipoDaPlaca } from './checklist.js';
+import {
+  etapaPorRastreio, inicioDaEtapa, formatarDataBr, formatarHoraBr, proximaEtapaManual,
+  ultimoBdoDaPlaca, ultimoTicketDaPlaca, preencherTicketAutomatico, pesoLiquido, formatarKg,
+  minutosDecorridos, iconeEtapa, filtrarPessoa,
+} from './agora.js';
 
 const app = document.querySelector('#app');
 let token = localStorage.getItem('bdoline_token') || '';
@@ -24,6 +29,15 @@ let soMotoristasTrafego = true;
 let fotosPendentes = Promise.resolve();
 let retryEnvio = null;
 let checklistCtl = null;
+let corrigindo = false;
+let telaSimples = 'cabecalho';
+let buscaEquipeSimples = '';
+let ticketPasso = 'foto';
+let ultimaEtapaBoa = 'Na garagem';
+let ultimaAtualizacao = '';
+let semSinalDesde = 0;
+let buscaLoginNome = '';
+let loginPorNome = [];
 
 function raizApi() {
   let base = String(import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
@@ -268,7 +282,9 @@ function desenharLogin() {
         <button type="button" id="aba-tra">Tráfego</button>
       </div>
       <div id="form-mot">
-        <label>Matrícula<input id="matricula" inputmode="numeric" autocomplete="username"></label>
+        <label>Nome ou matrícula<input id="matricula" autocomplete="username"></label>
+        <div id="lista-nomes" class="lista"></div>
+        <input type="hidden" id="colab-id" value="">
         <label>PIN<input id="pin" type="password" inputmode="numeric" autocomplete="current-password"></label>
         <button type="button" id="entrar-mot" style="width:100%">Entrar</button>
         <button type="button" id="primeiro" class="secundario" style="width:100%;margin-top:.5rem">Primeiro acesso</button>
@@ -294,12 +310,34 @@ function desenharLogin() {
     app.querySelector('#aba-tra').classList.add('marcado');
     app.querySelector('#aba-mot').classList.remove('marcado');
   };
+  app.querySelector('#matricula').addEventListener('input', async () => {
+    const termo = String(app.querySelector('#matricula').value || '').trim();
+    const lista = app.querySelector('#lista-nomes');
+    app.querySelector('#colab-id').value = '';
+    if (/^\d+$/.test(termo) || termo.length < 3) { lista.innerHTML = ''; return; }
+    try {
+      loginPorNome = await api(`/api/auth/motoristas?q=${encodeURIComponent(termo)}`);
+    } catch { loginPorNome = []; }
+    lista.innerHTML = (loginPorNome || []).map((m) => `<button type="button" class="item" data-login-id="${m.id}">${esc(m.nome)}</button>`).join('');
+    lista.querySelectorAll('[data-login-id]').forEach((btn) => {
+      btn.onclick = () => {
+        const item = loginPorNome.find((x) => String(x.id) === String(btn.dataset.loginId));
+        app.querySelector('#colab-id').value = item?.id || '';
+        app.querySelector('#matricula').value = item?.nome || '';
+        lista.innerHTML = '';
+      };
+    });
+  });
   app.querySelector('#entrar-mot').onclick = async () => {
     erro.textContent = '';
     try {
       const data = await api('/api/auth/motorista', {
         method: 'POST',
-        body: { matricula: app.querySelector('#matricula').value, pin: app.querySelector('#pin').value },
+        body: {
+          matricula: app.querySelector('#matricula').value,
+          colaborador_id: app.querySelector('#colab-id').value || undefined,
+          pin: app.querySelector('#pin').value,
+        },
       });
       if (data.precisa_pin) {
         desenharPrimeiroAcesso(data.matricula, data.nome);
@@ -313,7 +351,11 @@ function desenharLogin() {
       erro.textContent = e.message;
     }
   };
-  app.querySelector('#primeiro').onclick = () => desenharPrimeiroAcesso(app.querySelector('#matricula').value);
+  app.querySelector('#primeiro').onclick = () => desenharPrimeiroAcesso(
+    app.querySelector('#matricula').value,
+    '',
+    app.querySelector('#colab-id').value,
+  );
   app.querySelector('#entrar-tra').onclick = async () => {
     erro.textContent = '';
     try {
@@ -331,12 +373,14 @@ function desenharLogin() {
   };
 }
 
-function desenharPrimeiroAcesso(matricula = '', nome = '') {
+function desenharPrimeiroAcesso(matricula = '', nome = '', colaboradorId = '') {
   html(`
     <div class="login"><div class="card">
       <h1>Criar PIN</h1>
       <p class="aviso">${nome ? `${nome} · ` : ''}O Tráfego precisa ter liberado o primeiro acesso.</p>
-      <label>Matrícula<input id="matricula" value="${matricula}"></label>
+      <label>Nome ou matrícula<input id="matricula" value="${esc(nome || matricula)}"></label>
+      <div id="lista-nomes" class="lista"></div>
+      <input type="hidden" id="colab-id" value="${esc(colaboradorId)}">
       <label>Novo PIN<input id="pin" type="password" inputmode="numeric"></label>
       <button type="button" id="salvar" style="width:100%">Salvar PIN</button>
       <button type="button" id="voltar" class="secundario" style="width:100%;margin-top:.5rem">Voltar</button>
@@ -344,11 +388,34 @@ function desenharPrimeiroAcesso(matricula = '', nome = '') {
     </div></div>
   `);
   app.querySelector('#voltar').onclick = desenharLogin;
+  app.querySelector('#matricula').addEventListener('input', async () => {
+    const termo = String(app.querySelector('#matricula').value || '').trim();
+    const lista = app.querySelector('#lista-nomes');
+    app.querySelector('#colab-id').value = '';
+    if (/^\d+$/.test(termo) || termo.length < 3) { lista.innerHTML = ''; return; }
+    try {
+      loginPorNome = await api(`/api/auth/motoristas?q=${encodeURIComponent(termo)}`);
+    } catch { loginPorNome = []; }
+    lista.innerHTML = (loginPorNome || []).map((m) => `<button type="button" class="item" data-login-id="${m.id}">${esc(m.nome)}</button>`).join('');
+    lista.querySelectorAll('[data-login-id]').forEach((btn) => {
+      btn.onclick = () => {
+        const item = loginPorNome.find((x) => String(x.id) === String(btn.dataset.loginId));
+        app.querySelector('#colab-id').value = item?.id || '';
+        app.querySelector('#matricula').value = item?.nome || '';
+        lista.innerHTML = '';
+      };
+    });
+  });
   app.querySelector('#salvar').onclick = async () => {
     try {
       const data = await api('/api/auth/primeiro-acesso', {
         method: 'POST',
-        body: { matricula: app.querySelector('#matricula').value, pin: app.querySelector('#pin').value },
+        body: {
+          matricula: app.querySelector('#matricula').value,
+          nome: app.querySelector('#matricula').value,
+          colaborador_id: app.querySelector('#colab-id').value || undefined,
+          pin: app.querySelector('#pin').value,
+        },
       });
       token = data.token;
       usuario = data.usuario;
@@ -466,10 +533,12 @@ function viagemVazia(rotaMapa = '') {
       fornecedor: '', cliente: '', tipo_carga: '', peso_entrada: '', peso_saida: '', peso_liquido: '',
       entrada_em: '', saida_em: '', foto_data: '', foto: '',
     },
+    rotas: [],
   };
 }
 
 async function abrirBdo(id) {
+  try { cache.bdos = await api('/api/bdos'); } catch { cache.bdos = cache.bdos || []; }
   if (!id) bdo = bdoVazio();
   else {
     const local = await lerBdoLocal(id, usuario);
@@ -487,12 +556,106 @@ async function abrirBdo(id) {
     marcarDono(bdo, usuario);
   }
   passo = 0;
-  desenharPasso();
+  corrigindo = false;
+  telaSimples = 'cabecalho';
+  ticketPasso = 'foto';
+  buscaEquipeSimples = '';
+  const replay = new URLSearchParams(location.search).get('replay');
+  if (!id && replay) {
+    bdo.payload.data = replay;
+    bdo.payload.turno = 'manha';
+  }
+  telaSimples = telaRetomada();
+  desenharFluxo();
+  if (['agora', 'ticket', 'destino', 'chegada'].includes(telaSimples)) iniciarFluxo();
+}
+
+function telaRetomada() {
+  const p = bdo?.payload || {};
+  if (!p.placa || !p.rota_mapa) return 'cabecalho';
+  if (!p.equipe_confirmada && !(p.coletores || []).length && !p.fiscal_id) return 'equipe';
+  const saidaOk = p.inspecao_saida && (p.inspecao_saida.lanternas != null || p.inspecao_saida.pecas?.lanternas);
+  if (!saidaOk) return 'insp-saida';
+  if (!v(p.saida?.km) || !v(p.saida?.horimetro)) return 'saida';
+  if (v(p.chegada?.horimetro)) return p.inspecao_chegada?.lanternas != null || p.inspecao_chegada?.pecas?.lanternas ? 'fechamento' : 'insp-chegada';
+  const destinoBase = (p.viagens || []).some((vg) => vg.destino === 'base') || p.etapa_manual === 'Na base';
+  if (destinoBase && ultimaAnalise?.na_base) return 'chegada';
+  return 'agora';
 }
 
 const PASSOS = [
   'cabecalho', 'equipe', 'insp-saida', 'saida', 'viagem', 'almoco', 'chegada', 'insp-chegada', 'mecanico', 'conclusao', 'assinatura', 'resumo',
 ];
+
+function desenharFluxo() {
+  if (corrigindo) return desenharPasso();
+  if (telaSimples === 'insp-saida' || telaSimples === 'insp-chegada') {
+    passo = PASSOS.indexOf(telaSimples);
+    return desenharPasso();
+  }
+  if (telaSimples === 'destino') return desenharDestino();
+  bdoNaTela = true;
+  tela = 'simples';
+  document.body.classList.toggle('motorista', usuario?.papel !== 'trafego');
+  checklistCtl?.destruir?.();
+  checklistCtl = null;
+  document.body.classList.remove('checklist-parada', 'painel-aberto');
+  const soLeitura = bdo.status === 'enviado';
+  const titulos = {
+    cabecalho: 'Início', equipe: 'Equipe', saida: 'Saída', agora: 'Agora',
+    ticket: 'Ticket', chegada: 'Chegada', fechamento: 'Fechamento',
+  };
+  html(`
+    ${barra(titulos[telaSimples] || 'Agora')}
+    <main>
+      ${linhaTempoSimples()}
+      <div class="card" id="corpo"></div>
+      <p class="erro" id="erro"></p>
+      ${soLeitura ? '' : '<p class="corrigir-link"><button type="button" class="link" id="abrir-corrigir">Corrigir</button></p>'}
+    </main>
+  `);
+  ligarSair();
+  const corpo = app.querySelector('#corpo');
+  if (telaSimples === 'cabecalho') corpo.innerHTML = telaCabecalho(soLeitura) + botoesSimples('Continuar');
+  if (telaSimples === 'equipe') corpo.innerHTML = telaEquipeSimples(soLeitura);
+  if (telaSimples === 'saida') corpo.innerHTML = telaSaidaSimples(soLeitura);
+  if (telaSimples === 'agora') corpo.innerHTML = telaAgora(soLeitura);
+  if (telaSimples === 'ticket') corpo.innerHTML = telaTicketSimples(soLeitura);
+  if (telaSimples === 'chegada') corpo.innerHTML = telaChegadaSimples(soLeitura);
+  if (telaSimples === 'fechamento') corpo.innerHTML = telaFechamento(soLeitura);
+  ligarCampos(telaSimples === 'cabecalho' ? 'cabecalho' : '', soLeitura);
+  ligarFluxoSimples(soLeitura);
+  if (!soLeitura) ligarRascunho();
+  hidratarFotos();
+  if (ultimaAnalise?.em_movimento && !ultimaAnalise?.no_aterro && !soLeitura && telaSimples !== 'ticket') {
+    app.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = true; });
+    corpo?.insertAdjacentHTML('afterbegin', '<p class="aviso">Caminhão em movimento. Digitação bloqueada.</p>');
+  }
+  app.querySelector('#abrir-corrigir')?.addEventListener('click', () => {
+    corrigindo = true;
+    passo = telaSimples === 'agora' || telaSimples === 'ticket' ? PASSOS.indexOf('viagem')
+      : telaSimples === 'fechamento' ? PASSOS.indexOf('mecanico')
+        : PASSOS.indexOf(telaSimples === 'cabecalho' || telaSimples === 'equipe' || telaSimples === 'saida' || telaSimples === 'chegada' ? telaSimples : 'cabecalho');
+    desenharPasso();
+  });
+}
+
+function linhaTempoSimples() {
+  const etapa = etapaPorRastreio(ultimaAnalise, bdo.payload);
+  const marcas = ['Na garagem', 'Na rota', 'No aterro', 'Na base'];
+  const mapa = {
+    'Na garagem': 0, 'Indo para a rota': 0, 'Na rota': 1, 'Indo para o aterro': 1,
+    'No aterro': 2, 'Escolher destino': 2, 'Voltando para a base': 3, 'Na base': 3,
+  };
+  const atual = telaSimples === 'agora' || telaSimples === 'ticket' || telaSimples === 'destino' ? (mapa[etapa] ?? 0) : (
+    telaSimples === 'cabecalho' || telaSimples === 'equipe' || telaSimples === 'saida' ? 0 : 3
+  );
+  return `<ol class="linha-tempo">${marcas.map((rot, i) => `<li class="${i === atual ? 'agora' : (i < atual ? 'feito' : '')}">${rot}</li>`).join('')}</ol>`;
+}
+
+function botoesSimples(rotulo) {
+  return `<button type="button" id="seguir-simples" style="width:100%;margin-top:.6rem">${rotulo}</button>`;
+}
 
 function pararFluxo() {
   if (fluxoTimer) clearInterval(fluxoTimer);
@@ -522,7 +685,12 @@ function aplicarAnaliseNoBdo(analise) {
   };
   aplicar(bdo.payload.saida.hora, analise.saida_base);
   if (!analise.saida_base?.valor) return;
-  aplicar(bdo.payload.chegada.hora, analise.retorno_base);
+  if (analise.na_base) aplicar(bdo.payload.chegada.hora, analise.retorno_base);
+  else if (!correcaoManual(bdo.payload.chegada.hora) && bdo.payload.chegada.hora?.origem === 'rastreio') {
+    bdo.payload.chegada.hora.rastreio = null;
+    bdo.payload.chegada.hora.motorista = '';
+    bdo.payload.chegada.hora.origem = 'sem_dado';
+  }
   if (analise.km_rodado?.valor != null) bdo.payload.km_rodado_rastreio = analise.km_rodado.valor;
   const painel = Number(String(bdo.payload.saida.km?.motorista || '').replace(/\./g, ''));
   const odoSaida = analise.km_saida_rastreador?.valor;
@@ -540,6 +708,14 @@ function aplicarAnaliseNoBdo(analise) {
     if (aterro) {
       aplicar(viagem.aterro.chegada_hora, aterro.entrada);
       aplicar(viagem.aterro.saida_hora, aterro.saida);
+    }
+    if (vg?.rotas?.length) {
+      viagem.rotas = vg.rotas.map((r) => ({
+        codigo: r.codigo,
+        minutos: r.minutos || 0,
+        chegada_hora: { rastreio: r.entrada?.valor || null, motorista: r.entrada?.valor || '', origem: r.entrada?.valor ? 'rastreio' : 'sem_dado' },
+        saida_hora: { rastreio: r.saida?.valor || null, motorista: r.saida?.valor || '', origem: r.saida?.valor ? 'rastreio' : 'sem_dado' },
+      }));
     }
     if (Number.isFinite(painel) && odoSaida != null && analise._odos) {
       const pares = [
@@ -588,17 +764,33 @@ function trazerCamposRastreio(remoto) {
   });
 }
 
+function replayQuery() {
+  const q = new URLSearchParams(location.search);
+  return {
+    dia: q.get('replay') || '',
+    sem: q.get('sem_rastreio') === '1',
+    ate: window.__BDO_REPLAY_ATE || q.get('ate') || '',
+  };
+}
+
+function marcarSemSinal() {
+  if (!semSinalDesde) semSinalDesde = Date.now();
+  if (ultimaAnalise && !ultimaAnalise.sem_pulso) {
+    ultimaEtapaBoa = etapaPorRastreio(ultimaAnalise, bdo?.payload) || ultimaEtapaBoa;
+  }
+}
+
 async function consultarRastreio() {
   if (!bdo?.payload?.placa || !bdo?.payload?.data) return null;
   try {
     const nome = PASSOS[passo];
-    try { if (nome) coletar(nome); } catch { /* tela sem campos */ }
+    try { if (corrigindo && nome) coletar(nome); } catch { /* tela sem campos */ }
     let data;
+    const viagemAtual = bdo.payload.viagens?.[bdo.payload.viagens.length - 1];
     try {
       data = await api(`/api/rastreio/estado/${bdo.id}`);
       trazerCamposRastreio(data.payload);
     } catch {
-      const viagemAtual = bdo.payload.viagens?.[bdo.payload.viagens.length - 1];
       const q = new URLSearchParams({
         placa: bdo.payload.placa,
         data: bdo.payload.data,
@@ -607,17 +799,43 @@ async function consultarRastreio() {
       });
       data = await api(`/api/rastreio/jornada?${q}`);
     }
+    if (data.api_fora) {
+      if (data.analise && !data.analise.sem_pulso) ultimaAnalise = data.analise;
+      if (data.atualizado_em) ultimaAtualizacao = data.atualizado_em;
+      marcarSemSinal();
+      return { ...(data || {}), analise: ultimaAnalise, sem_sinal: true };
+    }
     ultimaAnalise = data.analise || null;
-    if (data.sem_dado) ultimaAnalise = { ...(ultimaAnalise || {}), sem_pulso: true };
+    if (data.sem_dado && ultimaAnalise && !ultimaAnalise.sem_pulso) {
+      marcarSemSinal();
+      return { ...data, analise: ultimaAnalise, sem_sinal: true };
+    }
+    semSinalDesde = 0;
+    ultimaAtualizacao = data.atualizado_em || ultimaAnalise?.ultimo?.em || agoraLocal();
+    ultimaEtapaBoa = etapaPorRastreio(ultimaAnalise, bdo.payload);
     aplicarAnaliseNoBdo(ultimaAnalise);
+    atualizarTicketEChegada();
     if (bdoNaTela) await persistir();
     const aviso = data.aviso_rota || null;
     bdo.aviso_rota = aviso || '';
     return data;
   } catch {
-    ultimaAnalise = { sem_pulso: true };
-    return { sem_dado: true };
+    marcarSemSinal();
+    return { sem_dado: true, api_fora: true, analise: ultimaAnalise, sem_sinal: true };
   }
+}
+
+function atualizarTicketEChegada() {
+  const viagens = bdo?.payload?.viagens || [];
+  viagens.forEach((vg, i) => {
+    const aterro = ultimaAnalise?.viagens?.[i]?.aterro || ultimaAnalise?.visitas_aterro?.[i];
+    if (!vg?.ticket) return;
+    if (!vg.ticket.entrada_em && (vg.aterro?.chegada_hora?.rastreio || aterro?.entrada?.valor)) {
+      vg.ticket.entrada_em = vg.aterro?.chegada_hora?.rastreio || aterro.entrada.valor;
+    }
+    const saida = vg.aterro?.saida_hora?.rastreio || aterro?.saida?.valor;
+    if (saida) vg.ticket.saida_em = saida;
+  });
 }
 
 function avisarTicket() {
@@ -631,13 +849,149 @@ function avisarTicket() {
   } catch { /* sem áudio */ }
 }
 
+function campoAberto() {
+  const el = document.activeElement;
+  if (el && (el.matches?.('input, textarea, select') || el.id === 'assina')) return true;
+  return ['ticket', 'chegada', 'fechamento', 'insp-chegada', 'insp-saida'].includes(telaSimples)
+    || (corrigindo && ['insp-chegada', 'insp-saida', 'assinatura', 'chegada'].includes(PASSOS[passo]));
+}
+
+function coletarRascunho() {
+  if (!bdo?.payload) return;
+  const p = bdo.payload;
+  const hor = app.querySelector('#horimetro');
+  if (hor && (telaSimples === 'chegada' || PASSOS[passo] === 'chegada')) setCampo(p.chegada, 'horimetro', hor.value);
+  if (hor && (telaSimples === 'saida' || PASSOS[passo] === 'saida')) setCampo(p.saida, 'horimetro', hor.value);
+  const km = app.querySelector('#km');
+  if (km && (telaSimples === 'saida' || PASSOS[passo] === 'saida')) setCampo(p.saida, 'km', km.value);
+  const i = (p.viagens || []).length - 1;
+  const t = p.viagens?.[i]?.ticket;
+  if (t) {
+    const num = app.querySelector('#ticket-numero');
+    const pe = app.querySelector('#ticket-entrada');
+    const ps = app.querySelector('#ticket-saida');
+    if (num) t.numero = num.value;
+    if (pe) t.peso_entrada = pe.value;
+    if (ps) t.peso_saida = ps.value;
+    if (pe || ps) t.peso_liquido = pesoLiquido(t.peso_entrada, t.peso_saida);
+  }
+  const desc = app.querySelector('#descricao');
+  if (desc) {
+    p.mecanico = p.mecanico || {};
+    p.mecanico.descricao = desc.value;
+  }
+  const just = app.querySelector('#justificativa');
+  if (just) p.justificativa = just.value;
+}
+
+async function guardarDigitacao() {
+  if (!bdo || bdo.status === 'enviado') return;
+  coletarRascunho();
+  marcarDono(bdo, usuario);
+  bdo.atualizado_em = agoraLocal();
+  await salvarBdoLocal(bdo, usuario);
+}
+
+function atualizarTextosVivos() {
+  atualizarTicketEChegada();
+  const s = bdo?.payload?.chegada;
+  const horaEl = app.querySelector('#chegada-hora');
+  const kmEl = app.querySelector('#chegada-km');
+  if (horaEl && s) horaEl.textContent = s.hora?.rastreio || v(s.hora) ? formatarHoraBr(s.hora?.rastreio || v(s.hora)) : 'sem dado';
+  if (kmEl && s) kmEl.textContent = v(s.km) || s.km?.rastreio || 'sem dado';
+  const saidaEl = app.querySelector('#ticket-saida-hora');
+  const atual = bdo?.payload?.viagens?.[bdo.payload.viagens.length - 1];
+  if (saidaEl) saidaEl.textContent = atual?.ticket?.saida_em ? formatarHoraBr(atual.ticket.saida_em) : 'sem dado';
+}
+
+function ligarRascunho() {
+  app.querySelectorAll('input, textarea, select').forEach((el) => {
+    if (el.type === 'file' || el.type === 'hidden' || el.type === 'password') return;
+    el.addEventListener('input', () => { guardarDigitacao(); });
+    el.addEventListener('change', () => { guardarDigitacao(); });
+  });
+}
+
 async function cicloFluxo() {
   if (!bdoNaTela || !bdo || bdo.status === 'enviado') return;
+  await guardarDigitacao();
   const data = await consultarRastreio();
-  const analise = data?.analise;
+  const analise = data?.analise || ultimaAnalise;
+  if (data?.sem_sinal || data?.api_fora) {
+    atualizarTextosVivos();
+    if (!corrigindo && telaSimples === 'agora' && !campoAberto()) desenharFluxo();
+    return;
+  }
   if (!analise || analise.sem_pulso) return;
   const viagens = bdo.payload.viagens || [];
   const atual = viagens[viagens.length - 1];
+  if (!corrigindo && ['chegada', 'fechamento', 'insp-chegada'].includes(telaSimples) && analise.saida_base?.valor && !analise.na_base) {
+    telaSimples = 'agora';
+    desenharFluxo();
+    return;
+  }
+  if (!corrigindo && (telaSimples === 'agora' || telaSimples === 'ticket' || telaSimples === 'destino' || telaSimples === 'chegada' || telaSimples === 'fechamento' || telaSimples === 'insp-chegada')) {
+    if (analise.no_aterro && atual && !atual.ticket?.numero) {
+      if (telaSimples !== 'ticket') {
+        ticketPasso = atual.ticket?.foto_data || atual.ticket?.foto ? 'dados' : 'foto';
+        telaSimples = 'ticket';
+        avisarTicket();
+        desenharFluxo();
+      } else {
+        atualizarTextosVivos();
+      }
+      return;
+    }
+    if (!analise.no_aterro && atual?.aterro?.saida_hora?.rastreio && !atual.ticket?.numero) {
+      avisarTicket();
+      if (telaSimples !== 'ticket') {
+        telaSimples = 'ticket';
+        ticketPasso = atual.ticket?.foto_data || atual.ticket?.foto ? 'dados' : 'foto';
+        desenharFluxo();
+      } else {
+        atualizarTextosVivos();
+      }
+      return;
+    }
+    if (telaSimples === 'ticket') {
+      atualizarTextosVivos();
+      if (atual?.ticket?.numero && atual?.aterro?.saida_hora?.rastreio && !atual.destino) {
+        telaSimples = 'destino';
+        desenharFluxo();
+        return;
+      }
+      return;
+    }
+    if (telaSimples === 'chegada' || telaSimples === 'fechamento' || telaSimples === 'insp-chegada') {
+      atualizarTextosVivos();
+      return;
+    }
+    if (telaSimples === 'agora') {
+      const aberto = campoAberto();
+      const telaAntes = telaSimples;
+      const etapa = etapaPorRastreio(analise, bdo.payload);
+      const foiAterro = Boolean(atual?.aterro?.chegada_hora?.rastreio);
+      if (etapa === 'Escolher destino' && (atual?.ticket?.numero || !foiAterro)) {
+        telaSimples = foiAterro ? 'destino' : 'agora';
+      }
+      if (foiAterro && atual?.aterro?.saida_hora?.rastreio && !atual.destino) telaSimples = 'destino';
+      if (!foiAterro && analise.na_base && analise.retorno_base?.valor && atual && !atual.destino) {
+        atual.destino = 'base';
+        telaSimples = 'chegada';
+      }
+      if (etapa === 'Na base' && atual?.destino === 'base') {
+        telaSimples = 'chegada';
+      }
+      if (telaSimples !== telaAntes) desenharFluxo();
+      else if (aberto) atualizarTextosVivos();
+      else desenharFluxo();
+    }
+    return;
+  }
+  if (campoAberto() || ['insp-chegada', 'insp-saida', 'assinatura', 'chegada', 'mecanico', 'conclusao'].includes(PASSOS[passo])) {
+    atualizarTextosVivos();
+    return;
+  }
   if (analise.no_aterro && atual && !atual.ticket?.numero) {
     if (PASSOS[passo] !== 'viagem') {
       passo = PASSOS.indexOf('viagem');
@@ -667,7 +1021,7 @@ async function cicloFluxo() {
 function iniciarFluxo() {
   pararFluxo();
   cicloFluxo();
-  fluxoTimer = setInterval(cicloFluxo, 20000);
+  fluxoTimer = setInterval(cicloFluxo, 5000);
 }
 
 function opcoesRota(atual) {
@@ -680,9 +1034,9 @@ function desenharDestino() {
     ${barra('Destino')}
     <main>
       <div class="card">
-        <p>Saída do aterro. Para onde agora?</p>
-        <button type="button" id="dest-rota" style="width:100%;margin-bottom:.6rem">Outra rota</button>
-        <button type="button" id="dest-apoio" style="width:100%;margin-bottom:.6rem">Apoio em rota</button>
+        <p>Para onde agora?</p>
+        <button type="button" id="dest-mesma" style="width:100%;margin-bottom:.6rem">Voltar para a mesma rota</button>
+        <button type="button" id="dest-rota" style="width:100%;margin-bottom:.6rem">Outra rota (apoio)</button>
         <button type="button" id="dest-base" style="width:100%">Base</button>
         <div id="dest-extra"></div>
         <p class="erro" id="erro"></p>
@@ -694,26 +1048,28 @@ function desenharDestino() {
   const extra = app.querySelector('#dest-extra');
   const erro = app.querySelector('#erro');
   app.querySelector('#dest-base').onclick = () => escolherDestino('base');
-  app.querySelector('#dest-rota').onclick = () => {
+  app.querySelector('#dest-mesma').onclick = () => {
+    escolherDestino('mesma_rota', { rota_mapa: viagem.rota_mapa || bdo.payload.rota_mapa });
+  };
+  app.querySelector('#dest-rota').onclick = async () => {
     extra.innerHTML = `
       <label>Rota da próxima viagem<select id="prox-rota">${opcoesRota('')}</select></label>
       <button type="button" id="conf-rota" style="width:100%;margin-top:.6rem">Seguir</button>
+      <p class="aviso">Ou escolha um caminhão para apoio.</p>
+      <div id="apoio-lista"></div>
     `;
     app.querySelector('#conf-rota').onclick = () => {
       const rota = app.querySelector('#prox-rota').value;
       if (!rota) { erro.textContent = 'Escolha a rota da próxima viagem.'; return; }
       escolherDestino('outra_rota', { rota_mapa: rota });
     };
-  };
-  app.querySelector('#dest-apoio').onclick = async () => {
     let lista = [];
     try { lista = await api('/api/rastreio/em-rota'); } catch { lista = []; }
-    extra.innerHTML = lista.length
-      ? `<p>Escolha a rota e a placa apoiada.</p>${lista.map((c, i) => `
-          <button type="button" class="secundario dest-apoio-item" data-i="${i}" style="width:100%;margin-bottom:.4rem">${esc(c.rota)} · ${esc(c.placa)}</button>
-        `).join('')}`
+    const apoio = extra.querySelector('#apoio-lista');
+    apoio.innerHTML = lista.length
+      ? lista.map((c, i) => `<button type="button" class="secundario dest-apoio-item" data-i="${i}" style="width:100%;margin-bottom:.4rem">${esc(c.rota)} · ${esc(c.placa)}</button>`).join('')
       : '<p class="aviso">sem dado</p>';
-    extra.querySelectorAll('.dest-apoio-item').forEach((btn) => {
+    apoio.querySelectorAll('.dest-apoio-item').forEach((btn) => {
       btn.onclick = () => {
         const item = lista[Number(btn.dataset.i)];
         if (!item?.rota || !item?.placa) { erro.textContent = 'Escolha a rota e a placa.'; return; }
@@ -724,14 +1080,29 @@ function desenharDestino() {
   async function escolherDestino(tipo, extraDados = {}) {
     viagem.destino = tipo;
     if (tipo === 'base') {
+      if (!corrigindo) {
+        telaSimples = 'agora';
+        desenharFluxo();
+        return;
+      }
       passo = PASSOS.indexOf('chegada');
       desenharPasso();
       return;
     }
-    if ((bdo.payload.viagens || []).length < 6) {
+    const foiAterro = Boolean(viagem.aterro?.chegada_hora?.rastreio || viagem.ticket?.numero);
+    if (!foiAterro) {
+      if (extraDados.rota_mapa) viagem.rota_mapa = extraDados.rota_mapa;
+      if (extraDados.apoio_placa) viagem.apoio_placa = extraDados.apoio_placa;
+      viagem.destino = '';
+    } else if ((bdo.payload.viagens || []).length < 6) {
       const nova = viagemVazia(extraDados.rota_mapa || '');
       nova.apoio_placa = extraDados.apoio_placa || '';
       bdo.payload.viagens.push(nova);
+    }
+    if (!corrigindo) {
+      telaSimples = 'agora';
+      desenharFluxo();
+      return;
     }
     passo = PASSOS.indexOf('viagem');
     desenharPasso();
@@ -770,8 +1141,8 @@ function desenharPasso() {
   html(`
     ${barra(titulo)}
     <main>
-      ${linhaTempo()}
-      <p class="passos">Etapa ${passo + 1} de ${PASSOS.length}${soLeitura ? ' · enviado, só leitura' : ''}</p>
+      ${corrigindo ? linhaTempo() : linhaTempoSimples()}
+      ${corrigindo ? '<p class="corrigir-link"><button type="button" class="link" id="voltar-agora">Voltar ao Agora</button></p>' : ''}
       <div class="card" id="corpo"></div>
       ${erroEnvio}
       <p class="erro" id="erro"></p>
@@ -795,6 +1166,7 @@ function desenharPasso() {
   if (nome === 'assinatura') corpo.innerHTML = '<p>Assine com o dedo.</p><canvas class="assina" id="assina"></canvas><button type="button" class="secundario" id="limpar-ass" style="width:100%;margin-top:.5rem">Limpar</button>';
   if (nome === 'resumo') corpo.innerHTML = telaResumo();
   ligarCampos(nome, soLeitura);
+  if (!soLeitura) ligarRascunho();
   if (nome === 'insp-saida' || nome === 'insp-chegada') {
     const chave = nome === 'insp-saida' ? 'inspecao_saida' : 'inspecao_chegada';
     montarChecklist({
@@ -805,7 +1177,10 @@ function desenharPasso() {
       lerArquivo,
       onMudou: () => persistir(),
       placa: bdo.payload.placa,
-      onFase: (fase, painelAberto) => {
+      inicio: bdo.payload.checklist_pos?.[chave],
+      onFase: (fase, painelAberto, indice) => {
+        bdo.payload.checklist_pos = { ...(bdo.payload.checklist_pos || {}), [chave]: { fase, indice } };
+        guardarDigitacao();
         document.body.classList.toggle('checklist-parada', fase === 'paradas');
         document.body.classList.toggle('painel-aberto', Boolean(painelAberto));
         const seguir = app.querySelector('#seguir');
@@ -823,6 +1198,12 @@ function desenharPasso() {
     app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', '<p class="aviso">Caminhão em movimento. Digitação bloqueada.</p>');
   }
   if (bdo.aviso_rota) app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', `<p class="erro">${esc(bdo.aviso_rota)}</p>`);
+  app.querySelector('#voltar-agora')?.addEventListener('click', async () => {
+    try { coletar(nome); } catch { /* formulário incompleto */ }
+    await persistir();
+    corrigindo = false;
+    desenharFluxo();
+  });
   app.querySelector('#voltar').onclick = async () => {
     try {
       if (!soLeitura) {
@@ -832,6 +1213,11 @@ function desenharPasso() {
       await persistir();
     } catch (e) {
       app.querySelector('#erro').textContent = e.message;
+      return;
+    }
+    if (!corrigindo && (nome === 'insp-saida' || nome === 'insp-chegada')) {
+      telaSimples = nome === 'insp-saida' ? 'equipe' : 'chegada';
+      desenharFluxo();
       return;
     }
     if (passo === 0) desenharLista();
@@ -857,6 +1243,16 @@ function desenharPasso() {
       }
       await persistir();
       if (nome === 'insp-saida') iniciarFluxo();
+      if (!corrigindo && nome === 'insp-saida') {
+        telaSimples = 'saida';
+        desenharFluxo();
+        return;
+      }
+      if (!corrigindo && nome === 'insp-chegada') {
+        telaSimples = 'fechamento';
+        desenharFluxo();
+        return;
+      }
       if (passo === PASSOS.length - 1) {
         if (soLeitura) return desenharLista();
         await enviarBdo();
@@ -879,7 +1275,7 @@ function telaCabecalho(ro) {
   return `
     <label>Placa<select id="placa" ${ro ? 'disabled' : ''}><option value="">Escolha a placa</option>${opcoes}</select></label>
     <label>Rota<select id="rota_mapa" ${ro ? 'disabled' : ''}><option value="">Escolha a rota</option>${(cache.rotas || []).map((r) => `<option value="${esc(r.codigo)}" ${p.rota_mapa === r.codigo ? 'selected' : ''}>${esc(r.codigo)} · ${esc(r.nome || '')}</option>`).join('')}</select></label>
-    <p class="aviso" id="auto-cab">Prefixo ${esc(p.ativo || '—')} · ${esc(p.data)} · ${esc(turnoRot)} · ${esc(tipoDaPlaca(p.placa) === 'truck' ? 'truck' : (p.placa ? 'toco' : ''))}</p>
+    <p class="aviso" id="auto-cab">Prefixo ${esc(p.ativo || '—')} · ${esc(formatarDataBr(p.data))} · ${esc(turnoRot)} · ${esc(tipoDaPlaca(p.placa) === 'truck' ? 'truck' : (p.placa ? 'toco' : ''))}</p>
     <details class="corrigir-cab">
       <summary>Corrigir data, turno e prefixo</summary>
       <label>Prefixo<input id="ativo" value="${esc(p.ativo || '')}" ${ro ? 'disabled' : ''}></label>
@@ -1135,7 +1531,7 @@ function ligarCampos(nome, ro) {
       const auto = app.querySelector('#auto-cab');
       if (auto) {
         const turnoRot = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite' }[bdo.payload.turno] || bdo.payload.turno;
-        auto.textContent = `Prefixo ${bdo.payload.ativo || '—'} · ${bdo.payload.data} · ${turnoRot} · ${placa ? tipoDaPlaca(placa) : ''}`;
+        auto.textContent = `Prefixo ${bdo.payload.ativo || '—'} · ${formatarDataBr(bdo.payload.data)} · ${turnoRot} · ${placa ? tipoDaPlaca(placa) : ''}`;
       }
     };
   }
@@ -1241,13 +1637,19 @@ function ligarAssinatura(ro) {
   };
   const ini = (ev) => { pintando = true; const p = pos(ev); ctx.beginPath(); ctx.moveTo(p.x, p.y); ev.preventDefault(); };
   const mov = (ev) => { if (!pintando) return; const p = pos(ev); ctx.lineTo(p.x, p.y); ctx.stroke(); ev.preventDefault(); };
-  const fim = () => { pintando = false; bdo.payload.assinatura_motorista = canvas.toDataURL('image/png'); };
+  const fim = () => {
+    pintando = false;
+    bdo.payload.assinatura_motorista = canvas.toDataURL('image/png');
+    guardarDigitacao();
+  };
   canvas.addEventListener('pointerdown', ini);
   canvas.addEventListener('pointermove', mov);
   canvas.addEventListener('pointerup', fim);
+  canvas.addEventListener('pointerleave', fim);
   app.querySelector('#limpar-ass').onclick = () => {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     bdo.payload.assinatura_motorista = '';
+    guardarDigitacao();
   };
 }
 
@@ -1356,6 +1758,7 @@ function coletar(nome) {
 
 async function persistir() {
   if (bdo.status === 'enviado') return;
+  coletarRascunho();
   await fotosPendentes;
   normalizarVirada(bdo.payload);
   marcarDono(bdo, usuario);
@@ -1410,6 +1813,418 @@ async function enviarBdo() {
     bdo.erro_envio = e.message;
     await salvarBdoLocal(bdo, usuario);
     throw e;
+  }
+}
+
+function nomesEquipe(p) {
+  const ids = [...(p.coletores || []), p.fiscal_id].filter(Boolean);
+  return ids.map((id) => cache.colaboradores.find((c) => String(c.id) === String(id))?.nome || '').filter(Boolean);
+}
+
+function telaEquipeSimples(ro) {
+  const p = bdo.payload;
+  const ultimo = ultimoBdoDaPlaca(cache.bdos, p.placa, bdo.id) || (cache.bdos || []).find((x) => x.id !== bdo.id && (x.payload?.coletores || []).length);
+  const nomes = ultimo ? nomesEquipe(ultimo.payload || {}) : [];
+  const escolhidos = nomesEquipe(p);
+  if (!p.equipe_modo) p.equipe_modo = nomes.length ? 'pergunta' : 'busca';
+  if (p.equipe_modo === 'pergunta') {
+    return `
+      <p>Mesma equipe do último BDO?</p>
+      <p class="aviso">${esc(nomes.join(', ') || 'sem dado')}</p>
+      <button type="button" id="equipe-sim" style="width:100%;margin-bottom:.5rem" ${ro ? 'disabled' : ''}>Sim</button>
+      <button type="button" id="equipe-nao" class="secundario" style="width:100%" ${ro ? 'disabled' : ''}>Não</button>
+    `;
+  }
+  const lista = filtrarPessoa(cache.colaboradores, buscaEquipeSimples).filter((c) => c.papel === 'coletor' || c.papel === 'fiscal' || /coletor|fiscal|gari/i.test(c.cargo || ''));
+  const ids = [...(p.coletores || []), p.fiscal_id].filter(Boolean);
+  return `
+    <p>Motorista: ${esc(p.motorista_nome || usuario?.nome || '')}</p>
+    <div class="etiquetas">${ids.map((id) => {
+      const c = cache.colaboradores.find((x) => String(x.id) === String(id));
+      return `<button type="button" class="pill" data-remove="${id}" ${ro ? 'disabled' : ''}>${esc(c?.nome || id)}</button>`;
+    }).join('') || '<span class="aviso">Ninguém escolhido ainda.</span>'}</div>
+    <label>Nome ou matrícula<input id="busca-equipe" value="${esc(buscaEquipeSimples)}" ${ro ? 'disabled' : ''}></label>
+    <div class="lista">${lista.slice(0, 8).map((c) => `<button type="button" class="item" data-add="${c.id}" ${ro ? 'disabled' : ''}>${esc(c.nome)} · ${esc(c.matricula || '')} · ${esc(c.cargo || '')}</button>`).join('')}</div>
+    ${p.perguntar_sem_coletor ? '<p>Nenhum coletor. Seguir mesmo assim?</p><button type="button" id="sem-coletor-sim" style="width:100%;margin-bottom:.5rem">Sim</button><button type="button" id="sem-coletor-nao" class="secundario" style="width:100%">Não</button>' : botoesSimples('Continuar')}
+  `;
+}
+
+function telaSaidaSimples(ro) {
+  const s = bdo.payload.saida;
+  const hora = s.hora?.rastreio || valorCampoHora(s.hora);
+  return `
+    <p class="aviso">Horário automático: ${hora ? formatarHoraBr(hora) : 'sem dado'}</p>
+    <label>Km do painel<input id="km" inputmode="numeric" value="${esc(v(s.km))}" ${ro ? 'disabled' : ''}></label>
+    <label>Horímetro<input id="horimetro" inputmode="decimal" value="${esc(v(s.horimetro))}" ${ro ? 'disabled' : ''}></label>
+    ${botoesSimples('Continuar')}
+  `;
+}
+
+function valorCampoHora(c) {
+  return v(c);
+}
+
+function horaAtualizacao() {
+  const iso = ultimaAtualizacao || ultimaAnalise?.ultimo?.em || '';
+  return formatarHoraBr(iso) || String(iso).slice(11, 16) || '--:--';
+}
+
+function podeAvancarManual() {
+  return Boolean(semSinalDesde) && (Date.now() - semSinalDesde >= 10 * 60 * 1000);
+}
+
+function linhaRota(r) {
+  const ini = formatarHoraBr(r.chegada_hora?.rastreio || r.chegada_hora?.motorista) || '--:--';
+  const fim = formatarHoraBr(r.saida_hora?.rastreio || r.saida_hora?.motorista) || '--:--';
+  const min = Number(r.minutos);
+  return `${r.codigo} ${ini}–${fim}${Number.isFinite(min) && min > 0 ? ` · ${min} min` : ''}`;
+}
+
+function listaViagensDia() {
+  const viagens = bdo.payload.viagens || [];
+  return `<ol class="viagens-dia">${viagens.map((vg, i) => {
+    const rotas = vg.rotas || [];
+    const informada = String(vg.rota_mapa || '').toUpperCase();
+    const principal = rotas.find((r) => r.codigo === informada) || rotas[0];
+    const outras = rotas.filter((r) => r !== principal);
+    const setor = `${formatarHoraBr(vg.setor?.chegada_hora?.rastreio || v(vg.setor?.chegada_hora)) || '--:--'}–${formatarHoraBr(vg.setor?.saida_hora?.rastreio || v(vg.setor?.saida_hora)) || '--:--'}`;
+    const aterro = vg.aterro?.chegada_hora?.rastreio
+      ? `aterro ${formatarHoraBr(vg.aterro.chegada_hora.rastreio)}–${formatarHoraBr(vg.aterro.saida_hora?.rastreio) || '--:--'}`
+      : '';
+    const destaque = principal ? `<strong class="rota-informada">${esc(linhaRota(principal))}</strong>` : esc(setor);
+    const tambem = outras.length ? `<div class="tambem">Também passou por: ${esc(outras.map(linhaRota).join(' · '))}</div>` : '';
+    return `<li><strong>Viagem ${i + 1}</strong> ${destaque} ${tambem} ${esc(aterro)}</li>`;
+  }).join('')}</ol>`;
+}
+
+function telaAgora(ro) {
+  const p = bdo.payload;
+  const semSinal = Boolean(semSinalDesde);
+  const sem = !ultimaAnalise || ultimaAnalise.sem_pulso;
+  const etapa = semSinal
+    ? (ultimaEtapaBoa || p.etapa_manual || 'Na garagem')
+    : (sem ? (p.etapa_manual || 'Na garagem') : etapaPorRastreio(ultimaAnalise, p));
+  p.etapa_vista = etapa;
+  const inicio = inicioDaEtapa(etapa, ultimaAnalise, p);
+  const decorrido = minutosDecorridos(inicio, ultimaAnalise?.ultimo?.em || agoraLocal());
+  const rota = p.viagens?.[p.viagens.length - 1]?.rota_mapa || p.rota_mapa || 'sem dado';
+  const almoco = p.almoco || {};
+  const almocoAberto = v(almoco.inicio) && !v(almoco.termino);
+  let botao = '';
+  if (semSinal && podeAvancarManual()) botao = `<button type="button" id="avancar-etapa" style="width:100%">${etapa === 'Na base' ? 'Cheguei na base' : 'Avançar etapa'}</button>`;
+  else if (!semSinal && etapa === 'No aterro' && !p.viagens?.[p.viagens.length - 1]?.ticket?.numero) botao = '<button type="button" id="abrir-ticket" style="width:100%">Preencher ticket</button>';
+  else if (!semSinal && etapa === 'Escolher destino') botao = '<button type="button" id="abrir-destino" style="width:100%">Escolher destino</button>';
+  else if (!semSinal && etapa === 'Na base') botao = '<button type="button" id="abrir-chegada" style="width:100%">Informar chegada</button>';
+  const almocoBtn = `<button type="button" class="secundario" id="almoco-btn" style="width:100%;margin-top:.6rem">${almocoAberto ? 'Voltei do almoço' : 'Comecei o almoço'}</button>`;
+  const atual = p.viagens?.[p.viagens.length - 1];
+  const sairSemAterro = !semSinal && atual && !atual.aterro?.chegada_hora?.rastreio && (etapa === 'Indo para o aterro' || etapa === 'Na rota')
+    ? '<button type="button" class="secundario" id="sair-sem-aterro" style="width:100%;margin-top:.6rem">Sair da rota sem ir ao aterro</button>'
+    : '';
+  return `
+    <div class="agora-etapa etapa-${esc(etapa).replace(/\s+/g, '-')}">
+      <div class="agora-icone">${iconeEtapa(etapa)}</div>
+      <p class="etapa-agora">${esc(etapa)}</p>
+      <p class="agora-tempo">${decorrido || '0 min'}</p>
+    </div>
+    <p>Rota ${esc(rota)}</p>
+    <p class="aviso">Início da etapa: ${inicio ? formatarHoraBr(inicio) : 'sem dado'}</p>
+    ${semSinal ? `<p class="aviso">Sem sinal, última atualização ${esc(horaAtualizacao())}</p>` : ''}
+    ${listaViagensDia()}
+    ${botao}
+    ${sairSemAterro}
+    ${almocoBtn}
+    ${ro ? '' : ''}
+  `;
+}
+
+function telaTicketSimples(ro) {
+  const i = (bdo.payload.viagens || []).length - 1;
+  const viagem = bdo.payload.viagens[i];
+  const ultimo = ultimoTicketDaPlaca(cache.bdos, bdo.payload.placa, bdo.id);
+  preencherTicketAutomatico(viagem.ticket, bdo.payload, ultimo);
+  if (!viagem.ticket.entrada_em && viagem.aterro?.chegada_hora?.rastreio) viagem.ticket.entrada_em = viagem.aterro.chegada_hora.rastreio;
+  if (!viagem.ticket.saida_em && viagem.aterro?.saida_hora?.rastreio) viagem.ticket.saida_em = viagem.aterro.saida_hora.rastreio;
+  const foto = viagem.ticket.foto_data || viagem.ticket.foto;
+  if (ticketPasso === 'foto' || !foto) {
+    return `
+      <p>Foto do ticket</p>
+      <label class="btn-camera">Tirar foto do ticket<input id="foto-ticket" type="file" accept="image/*" capture="environment" ${ro ? 'disabled' : ''}></label>
+      ${foto ? `<img class="foto" data-foto="${esc(foto)}" alt="ticket">` : ''}
+    `;
+  }
+  const liquido = pesoLiquido(viagem.ticket.peso_entrada, viagem.ticket.peso_saida);
+  viagem.ticket.peso_liquido = liquido;
+  if (ticketPasso === 'confirma' && liquido) {
+    return `
+      <p class="etapa-agora">${esc(formatarKg(liquido))} kg, igual ao ticket?</p>
+      <button type="button" id="ticket-igual" style="width:100%;margin-bottom:.5rem">Sim</button>
+      <button type="button" id="ticket-corrigir-peso" class="secundario" style="width:100%">Corrigir</button>
+    `;
+  }
+  return `
+    ${foto ? `<img class="foto" data-foto="${esc(foto)}" alt="ticket">` : ''}
+    <label>Nº<input id="ticket-numero" inputmode="numeric" value="${esc(viagem.ticket.numero || '')}" ${ro ? 'disabled' : ''}></label>
+    <label>Peso de entrada<input id="ticket-entrada" inputmode="decimal" value="${esc(viagem.ticket.peso_entrada || '')}" ${ro ? 'disabled' : ''}></label>
+    <label>Peso de saída<input id="ticket-saida" inputmode="decimal" value="${esc(viagem.ticket.peso_saida || '')}" ${ro ? 'disabled' : ''}></label>
+    <p class="aviso">Líquido: ${liquido ? `${formatarKg(liquido)} kg` : 'sem dado'}</p>
+    <p class="aviso">Entrada ${viagem.ticket.entrada_em ? formatarHoraBr(viagem.ticket.entrada_em) : 'sem dado'} · Saída <span id="ticket-saida-hora">${viagem.ticket.saida_em ? formatarHoraBr(viagem.ticket.saida_em) : 'sem dado'}</span></p>
+    ${botoesSimples('Continuar')}
+  `;
+}
+
+function telaChegadaSimples(ro) {
+  const s = bdo.payload.chegada;
+  return `
+    <p class="aviso">Horário: <span id="chegada-hora">${s.hora?.rastreio || v(s.hora) ? formatarHoraBr(s.hora?.rastreio || v(s.hora)) : 'sem dado'}</span></p>
+    <p>Km calculado: <span id="chegada-km">${esc(v(s.km) || s.km?.rastreio || 'sem dado')}</span></p>
+    <label>Horímetro<input id="horimetro" inputmode="decimal" value="${esc(v(s.horimetro))}" ${ro ? 'disabled' : ''}></label>
+    ${botoesSimples('Confirmar km')}
+  `;
+}
+
+function telaFechamento(ro) {
+  const m = bdo.payload.mecanico || {};
+  const mecSim = m.direcao || m.freios || m.hidraulico || m.outro;
+  return `
+    <p>Algum problema mecânico?</p>
+    ${sn('mecanico_algum', bdo.payload.mecanico_algum ?? (mecSim ? true : (bdo.payload.mecanico_algum === false ? false : null)), ro)}
+    <div id="mec-extra" ${bdo.payload.mecanico_algum ? '' : 'hidden'}>
+      <p>Direção</p>${sn('direcao', m.direcao, ro)}
+      <p>Freios</p>${sn('freios', m.freios, ro)}
+      <p>Hidráulico</p>${sn('hidraulico', m.hidraulico, ro)}
+      <p>Outro</p>${sn('outro', m.outro, ro)}
+      <label>Descrição<textarea id="descricao" ${ro ? 'disabled' : ''}>${esc(m.descricao || '')}</textarea></label>
+    </div>
+    <p>Serviço concluído?</p>
+    ${sn('concluido', bdo.payload.concluido, ro)}
+    ${bdo.payload.concluido === false ? `<label>Justificativa<textarea id="justificativa" ${ro ? 'disabled' : ''}>${esc(bdo.payload.justificativa || '')}</textarea></label>` : ''}
+    <p>Assine com o dedo.</p>
+    <canvas class="assina" id="assina"></canvas>
+    <button type="button" class="secundario" id="limpar-ass" style="width:100%;margin-top:.5rem">Limpar</button>
+    ${botoesSimples(ro ? 'Fechar' : 'Enviar')}
+  `;
+}
+
+function ligarFluxoSimples(ro) {
+  if (ro) return;
+  app.querySelector('#seguir-simples')?.addEventListener('click', () => avancarSimples().catch((e) => {
+    const el = app.querySelector('#erro');
+    if (el) el.textContent = e.message;
+  }));
+  app.querySelector('#equipe-sim')?.addEventListener('click', async () => {
+    const ultimo = ultimoBdoDaPlaca(cache.bdos, bdo.payload.placa, bdo.id) || (cache.bdos || []).find((x) => x.id !== bdo.id && (x.payload?.coletores || []).length);
+    bdo.payload.coletores = [...(ultimo?.payload?.coletores || [])];
+    bdo.payload.fiscal_id = ultimo?.payload?.fiscal_id || '';
+    bdo.payload.equipe_modo = 'ok';
+    bdo.payload.equipe_confirmada = true;
+    await persistir();
+    telaSimples = 'insp-saida';
+    desenharFluxo();
+  });
+  app.querySelector('#equipe-nao')?.addEventListener('click', () => {
+    bdo.payload.equipe_modo = 'busca';
+    desenharFluxo();
+  });
+  app.querySelector('#busca-equipe')?.addEventListener('input', (ev) => {
+    buscaEquipeSimples = ev.target.value;
+    desenharFluxo();
+    app.querySelector('#busca-equipe')?.focus();
+  });
+  app.querySelectorAll('[data-add]').forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.add;
+      const pessoa = cache.colaboradores.find((c) => String(c.id) === String(id));
+      if (!pessoa) return;
+      if (pessoa.papel === 'fiscal') bdo.payload.fiscal_id = pessoa.id;
+      else {
+        const cols = bdo.payload.coletores || [];
+        if (!cols.map(String).includes(String(pessoa.id)) && cols.length < 4) cols.push(pessoa.id);
+        bdo.payload.coletores = cols;
+      }
+      desenharFluxo();
+    };
+  });
+  app.querySelectorAll('[data-remove]').forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.dataset.remove;
+      bdo.payload.coletores = (bdo.payload.coletores || []).filter((x) => String(x) !== String(id));
+      if (String(bdo.payload.fiscal_id) === String(id)) bdo.payload.fiscal_id = '';
+      desenharFluxo();
+    };
+  });
+  app.querySelector('#sem-coletor-sim')?.addEventListener('click', async () => {
+    bdo.payload.perguntar_sem_coletor = false;
+    bdo.payload.equipe_confirmada = true;
+    await persistir();
+    telaSimples = 'insp-saida';
+    desenharFluxo();
+  });
+  app.querySelector('#sem-coletor-nao')?.addEventListener('click', () => {
+    bdo.payload.perguntar_sem_coletor = false;
+    desenharFluxo();
+  });
+  app.querySelector('#sair-sem-aterro')?.addEventListener('click', () => {
+    telaSimples = 'destino';
+    desenharFluxo();
+  });
+  app.querySelector('#avancar-etapa')?.addEventListener('click', async () => {
+    if (!podeAvancarManual()) return;
+    const atual = bdo.payload.etapa_manual || ultimaEtapaBoa || etapaPorRastreio(ultimaAnalise, bdo.payload) || 'Na garagem';
+    const prox = proximaEtapaManual(atual);
+    bdo.payload.etapa_manual = prox;
+    ultimaEtapaBoa = prox;
+    const agora = agoraLocal();
+    const vg = bdo.payload.viagens[bdo.payload.viagens.length - 1];
+    const gravarSeVazio = (campoHora) => {
+      if (!campoHora) return;
+      if (campoHora.rastreio) return;
+      if (campoHora.motorista) return;
+      campoHora.motorista = agora;
+      campoHora.origem = 'motorista';
+      campoHora.registrado_em = agora;
+    };
+    if (prox === 'Indo para a rota') gravarSeVazio(bdo.payload.saida.hora);
+    if (prox === 'Na rota') gravarSeVazio(vg?.setor?.chegada_hora);
+    if (prox === 'Indo para o aterro') gravarSeVazio(vg?.setor?.saida_hora);
+    if (prox === 'No aterro') gravarSeVazio(vg?.aterro?.chegada_hora);
+    if (prox === 'Escolher destino') gravarSeVazio(vg?.aterro?.saida_hora);
+    if (prox === 'Na base') gravarSeVazio(bdo.payload.chegada.hora);
+    await persistir();
+    if (prox === 'No aterro') { telaSimples = 'ticket'; ticketPasso = 'foto'; }
+    if (prox === 'Escolher destino') telaSimples = 'destino';
+    if (prox === 'Na base') telaSimples = 'chegada';
+    desenharFluxo();
+  });
+  app.querySelector('#abrir-ticket')?.addEventListener('click', () => { telaSimples = 'ticket'; ticketPasso = 'foto'; desenharFluxo(); });
+  app.querySelector('#abrir-destino')?.addEventListener('click', () => { telaSimples = 'destino'; desenharFluxo(); });
+  app.querySelector('#abrir-chegada')?.addEventListener('click', () => { telaSimples = 'chegada'; desenharFluxo(); });
+  app.querySelector('#almoco-btn')?.addEventListener('click', async () => {
+    const a = bdo.payload.almoco;
+    if (v(a.inicio) && !v(a.termino)) setCampo(a, 'termino', agoraLocal());
+    else setCampo(a, 'inicio', agoraLocal());
+    await persistir();
+    desenharFluxo();
+  });
+  app.querySelector('#foto-ticket')?.addEventListener('change', (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const i = bdo.payload.viagens.length - 1;
+    fotosPendentes = fotosPendentes.then(async () => {
+      bdo.payload.viagens[i].ticket.foto_data = await lerArquivo(file);
+      ticketPasso = 'dados';
+      desenharFluxo();
+    });
+  });
+  app.querySelector('#ticket-igual')?.addEventListener('click', async () => {
+    await persistir();
+    telaSimples = 'agora';
+    ticketPasso = 'foto';
+    desenharFluxo();
+  });
+  app.querySelector('#ticket-corrigir-peso')?.addEventListener('click', () => {
+    ticketPasso = 'dados';
+    desenharFluxo();
+  });
+  if (telaSimples === 'fechamento') {
+    ligarAssinatura(false);
+    app.querySelector('[data-sn="mecanico_algum"]')?.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        bdo.payload.mecanico_algum = btn.dataset.v === '1';
+        if (!bdo.payload.mecanico_algum) {
+          bdo.payload.mecanico = { direcao: false, freios: false, hidraulico: false, outro: false, descricao: '' };
+        }
+        desenharFluxo();
+      });
+    });
+    app.querySelector('[data-sn="concluido"]')?.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        bdo.payload.concluido = btn.dataset.v === '1';
+        desenharFluxo();
+      });
+    });
+  }
+}
+
+async function avancarSimples() {
+  const erro = app.querySelector('#erro');
+  if (erro) erro.textContent = '';
+  if (telaSimples === 'cabecalho') {
+    coletar('cabecalho');
+    if (!bdo.payload.placa || !bdo.payload.rota_mapa) throw new Error('Escolha a placa e a rota.');
+    if (!bdo.payload.roteiro) bdo.payload.roteiro = bdo.payload.rota_mapa;
+    await persistir();
+    telaSimples = 'equipe';
+    desenharFluxo();
+    return;
+  }
+  if (telaSimples === 'equipe') {
+    if (!(bdo.payload.coletores || []).length && !bdo.payload.perguntar_sem_coletor) {
+      bdo.payload.perguntar_sem_coletor = true;
+      desenharFluxo();
+      return;
+    }
+    bdo.payload.equipe_confirmada = true;
+    bdo.payload.perguntar_sem_coletor = false;
+    await persistir();
+    telaSimples = 'insp-saida';
+    desenharFluxo();
+    return;
+  }
+  if (telaSimples === 'saida') {
+    const km = app.querySelector('#km')?.value;
+    const horimetro = app.querySelector('#horimetro')?.value;
+    if (!km || !horimetro) throw new Error('Informe km do painel e horímetro.');
+    setCampo(bdo.payload.saida, 'km', km);
+    setCampo(bdo.payload.saida, 'horimetro', horimetro);
+    if (ultimaAnalise?.saida_base?.valor) setCampo(bdo.payload.saida, 'hora', ultimaAnalise.saida_base.valor);
+    await persistir();
+    iniciarFluxo();
+    telaSimples = 'agora';
+    desenharFluxo();
+    return;
+  }
+  if (telaSimples === 'ticket') {
+    const i = bdo.payload.viagens.length - 1;
+    const t = bdo.payload.viagens[i].ticket;
+    t.numero = app.querySelector('#ticket-numero')?.value || t.numero;
+    t.peso_entrada = app.querySelector('#ticket-entrada')?.value || t.peso_entrada;
+    t.peso_saida = app.querySelector('#ticket-saida')?.value || t.peso_saida;
+    t.peso_liquido = pesoLiquido(t.peso_entrada, t.peso_saida);
+    if (!t.foto_data && !t.foto) throw new Error('Foto do ticket obrigatória.');
+    if (!t.numero || !t.peso_entrada || !t.peso_saida) throw new Error('Informe nº e os dois pesos.');
+    ticketPasso = 'confirma';
+    desenharFluxo();
+    return;
+  }
+  if (telaSimples === 'chegada') {
+    const horimetro = app.querySelector('#horimetro')?.value;
+    if (!horimetro) throw new Error('Informe o horímetro.');
+    setCampo(bdo.payload.chegada, 'horimetro', horimetro);
+    if (ultimaAnalise?.retorno_base?.valor) setCampo(bdo.payload.chegada, 'hora', ultimaAnalise.retorno_base.valor);
+    await persistir();
+    telaSimples = 'insp-chegada';
+    desenharFluxo();
+    return;
+  }
+  if (telaSimples === 'fechamento') {
+    if (bdo.payload.mecanico_algum == null) throw new Error('Diga se houve problema mecânico.');
+    if (bdo.payload.concluido == null) throw new Error('Diga se o serviço foi concluído.');
+    if (bdo.payload.mecanico_algum) {
+      app.querySelectorAll('#mec-extra [data-sn]').forEach((box) => {
+        const marcado = box.querySelector('button.marcado');
+        bdo.payload.mecanico[box.dataset.sn] = marcado ? marcado.dataset.v === '1' : null;
+      });
+      bdo.payload.mecanico.descricao = app.querySelector('#descricao')?.value || '';
+    }
+    bdo.payload.justificativa = app.querySelector('#justificativa')?.value || '';
+    if (bdo.payload.concluido === false && !String(bdo.payload.justificativa).trim()) throw new Error('Justificativa obrigatória.');
+    while (true) {
+      const okPergunta = await perguntarMotorista();
+      if (okPergunta === 'seguir') break;
+      if (!okPergunta) return;
+    }
+    await persistir();
+    await enviarBdo();
   }
 }
 

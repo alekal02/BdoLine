@@ -247,6 +247,41 @@ body.painel-aberto .acoes { display: none; }
 
 body.motorista main { max-width: 480px; }
 body.motorista #novo { min-height: 64px; font-size: 1.2rem; }
+.etapa-agora { font-size: 1.7rem; font-weight: 800; margin: .2rem 0 .5rem; }
+.agora-etapa { text-align: center; border-radius: 16px; padding: 1rem .6rem; margin-bottom: .7rem; color: #fff; }
+.agora-icone { font-size: 3.4rem; line-height: 1; }
+.agora-tempo { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.etapa-Na-garagem, .etapa-Na-base { background: #1f6b3a; }
+.etapa-Indo-para-a-rota, .etapa-Voltando-para-a-base { background: #1d4f91; }
+.etapa-Na-rota { background: #0f7a62; }
+.etapa-Indo-para-o-aterro { background: #8a5a00; }
+.etapa-No-aterro, .etapa-Escolher-destino { background: #8a2f2f; }
+.viagens-dia { padding-left: 1.1rem; margin: .4rem 0 .8rem; }
+.viagens-dia li { margin: .25rem 0; }
+.viagens-dia .rota-informada { font-weight: 800; }
+.viagens-dia .tambem { color: #4a5a4c; font-size: .92em; margin-top: .15rem; }
+.btn-camera {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 88px; width: 100%; margin: .6rem 0;
+  background: var(--verde); color: #fff; border-radius: 14px;
+  font-size: 1.25rem; font-weight: 800; cursor: pointer;
+}
+.btn-camera input { display: none; }
+.pill { cursor: pointer; }
+.corrigir-link { text-align: center; margin: .4rem 0 0; }
+button.link {
+  background: transparent;
+  color: var(--verde);
+  border: 0;
+  min-height: 44px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+.etiquetas { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .6rem; }
+#seguir-simples, #equipe-sim, #avancar-etapa, #abrir-ticket, #abrir-destino, #abrir-chegada, #ticket-igual {
+  min-height: 64px;
+  font-size: 1.15rem;
+}
 
 @media (prefers-color-scheme: dark) {
   :root {

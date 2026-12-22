@@ -89,6 +89,19 @@ Esperado: 91 km, 7 h de horímetro, 1 viagem, 8,24 t.
 7. Produção, só com aprovação.
 
 ## 11. Fluxo automático do motorista
+**Fluxo oficial, definido pelo Tráfego (vale sobre qualquer outra regra desta especificação):**
+1. **Na base:** motorista entra com nome ou matrícula, informa os coletores (nome ou matrícula) e a rota da 1ª viagem.
+2. **Saída da base:** hora automática.
+3. **Rota:** hora de chegada e hora de saída automáticas.
+4. **Aterro, se for:** hora de entrada e de saída automáticas. Ao sair, entrega os pesos e a foto do ticket.
+5. **Depois do aterro:** "Voltar para a mesma rota", "Outra rota (apoio)" ou "Base". Voltar para rota abre a viagem seguinte, com hora de entrada e de saída próprias. Repete até 6 viagens.
+6. **Volta para a base:** hora automática e fechamento.
+
+- Entrar por nome: escolher o próprio nome na lista e digitar o PIN. O PIN continua obrigatório nos dois casos.
+- Ir ao aterro não é obrigatório: se sair da rota e for direto para outra rota ou para a base, registrar sem ticket e sem alerta de ticket.
+- A viagem termina na saída do aterro. Se trabalhar em mais de uma rota antes do aterro (18/12: 13AD e depois 12AD), a mesma viagem guarda todas, cada uma com a sua entrada e saída, na ordem.
+- O ticket abre ao entrar no aterro e é cobrado até a saída, porque o peso de saída só existe no fim.
+
 1. Entra com matrícula + PIN, escolhe a placa e a rota. Se o Tráfego já tiver programado, só confirma. Faz a inspeção de saída.
 2. Saída da garagem, chegada e saída da rota, entrada e saída do aterro, chegada na garagem: tudo pelo rastreio, sem o motorista apertar nada.
 3. Entrada no aterro confirmada: abrir sozinho a tela do ticket da viagem atual, com som e vibração. Pesos e foto obrigatórios. O app não impede o caminhão de sair: se sair sem ticket, insistir com alarme e avisar o Tráfego na hora.

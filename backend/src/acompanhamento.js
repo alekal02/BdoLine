@@ -116,8 +116,9 @@ export async function acompanharBdo(row) {
     if (aviso) {
       await gravarAlertaUnico({ bdo_id: row.id, placa, tipo: 'rota', detalhe: aviso, viagem: i + 1 });
     }
+    const foiAterro = Boolean(viagem?.aterro?.chegada_hora?.rastreio);
     const saiu = viagem?.aterro?.saida_hora?.rastreio;
-    if (saiu && !viagem?.ticket?.numero) {
+    if (foiAterro && saiu && !viagem?.ticket?.numero) {
       await gravarAlertaUnico({
         bdo_id: row.id,
         placa,

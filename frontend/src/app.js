@@ -12,6 +12,7 @@ import {
   ultimoBdoDaPlaca, ultimoTicketDaPlaca, preencherTicketAutomatico, pesoLiquido, formatarKg,
   minutosDecorridos, iconeEtapa, filtrarPessoa,
 } from './agora.js';
+import { icone, fotoCaminhao } from './icones.js';
 
 const app = document.querySelector('#app');
 let token = localStorage.getItem('bdoline_token') || '';
@@ -176,7 +177,19 @@ function html(s) {
 
 function barra(titulo) {
   const off = online() ? '' : '<div class="offline">Sem internet — salvando no aparelho</div>';
-  return `${off}<header><strong>${titulo}</strong><div class="dir"><button type="button" id="sair">Sair</button></div></header>`;
+  const p = bdoNaTela && bdo?.payload?.placa ? bdo.payload : null;
+  const sub = p ? `<small>${esc(p.placa)}${p.rota_mapa ? `, rota ${esc(p.viagens?.[p.viagens.length - 1]?.rota_mapa || p.rota_mapa)}` : ''}</small>` : '';
+  return `${off}<header><div class="tit"><strong>${titulo}</strong>${sub}</div><div class="dir"><button type="button" id="sair">Sair</button></div></header>`;
+}
+
+function dataCurta(iso) {
+  return formatarDataBr(iso).slice(0, 5);
+}
+
+function duracao(min) {
+  const n = Math.round(Number(min));
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return n < 60 ? `${n} min` : `${Math.floor(n / 60)} h ${String(n % 60).padStart(2, '0')} min`;
 }
 
 function ligarSair() {
@@ -274,10 +287,8 @@ function desenharLogin() {
   tela = 'login';
   document.body.classList.remove('motorista');
   html(`
-    <div class="login"><div class="card">
-      <h1>BDOLine</h1>
-      <p class="aviso">BDO digital · Aparecida de Goiânia</p>
-      <div class="sn" style="margin-bottom:.8rem">
+    <div class="login"><div class="login-topo"><strong class="marca">BDOLine</strong><p>Boletim diário de operação</p><img src="${fotoCaminhao('toco', 'direito')}" alt=""></div><div class="card">
+      <div class="sn abas">
         <button type="button" id="aba-mot" class="marcado">Motorista</button>
         <button type="button" id="aba-tra">Tráfego</button>
       </div>
@@ -286,13 +297,13 @@ function desenharLogin() {
         <div id="lista-nomes" class="lista"></div>
         <input type="hidden" id="colab-id" value="">
         <label>PIN<input id="pin" type="password" inputmode="numeric" autocomplete="current-password"></label>
-        <button type="button" id="entrar-mot" style="width:100%">Entrar</button>
-        <button type="button" id="primeiro" class="secundario" style="width:100%;margin-top:.5rem">Primeiro acesso</button>
+        <button type="button" id="entrar-mot">Entrar</button>
+        <button type="button" id="primeiro" class="secundario">Primeiro acesso</button>
       </div>
       <div id="form-tra" hidden>
         <label>Usuário<input id="login" autocomplete="username"></label>
         <label>Senha<input id="senha" type="password" autocomplete="current-password"></label>
-        <button type="button" id="entrar-tra" style="width:100%">Entrar</button>
+        <button type="button" id="entrar-tra">Entrar</button>
       </div>
       <p class="erro" id="erro"></p>
     </div></div>
@@ -375,15 +386,15 @@ function desenharLogin() {
 
 function desenharPrimeiroAcesso(matricula = '', nome = '', colaboradorId = '') {
   html(`
-    <div class="login"><div class="card">
+    <div class="login"><div class="login-topo"><strong class="marca">BDOLine</strong><p>Boletim diário de operação</p><img src="${fotoCaminhao('toco', 'direito')}" alt=""></div><div class="card">
       <h1>Criar PIN</h1>
-      <p class="aviso">${nome ? `${nome} · ` : ''}O Tráfego precisa ter liberado o primeiro acesso.</p>
+      <p class="aviso">${nome ? `${esc(nome)}. ` : ''}O Tráfego precisa ter liberado o primeiro acesso.</p>
       <label>Nome ou matrícula<input id="matricula" value="${esc(nome || matricula)}"></label>
       <div id="lista-nomes" class="lista"></div>
       <input type="hidden" id="colab-id" value="${esc(colaboradorId)}">
       <label>Novo PIN<input id="pin" type="password" inputmode="numeric"></label>
-      <button type="button" id="salvar" style="width:100%">Salvar PIN</button>
-      <button type="button" id="voltar" class="secundario" style="width:100%;margin-top:.5rem">Voltar</button>
+      <button type="button" id="salvar">Salvar PIN</button>
+      <button type="button" id="voltar" class="secundario">Voltar</button>
       <p class="erro" id="erro"></p>
     </div></div>
   `);
@@ -454,16 +465,16 @@ async function desenharLista() {
   html(`
     ${barra('Meus BDOs')}
     <main>
-      <p class="aviso">${usuario?.nome || ''} · ${usuario?.matricula || ''}</p>
-      <button type="button" id="novo" style="width:100%;margin-bottom:.8rem">Novo BDO</button>
-      <div class="lista">
+      <div class="ola"><h1>${esc(usuario?.nome || '')}</h1><p class="aviso">Matrícula ${esc(usuario?.matricula || 'não informada')}</p></div>
+      <button type="button" id="novo">Novo BDO</button>
+      <div class="lista bdos">
         ${cache.bdos.map((item) => `
           <button type="button" class="item" data-id="${item.id}">
-            <span>${esc(item.payload?.data || item.data || '')} · ${esc(item.payload?.roteiro || item.roteiro || 'sem roteiro')}<br>
-            <small>${esc(item.payload?.ativo || item.ativo || '')} ${esc(item.payload?.placa || item.placa || '')} · ${rotuloStatus(item.status)}</small></span>
-            <span class="pill">${rotuloStatus(item.status)}</span>
+            <span class="placa-rota">${esc(item.payload?.rota_mapa || item.payload?.roteiro || item.roteiro || '?')}</span>
+            <span class="bdo-info"><strong>${esc(dataCurta(item.payload?.data || item.data) || 'Sem data')}</strong><small>${esc(item.payload?.placa || item.placa || 'Sem placa')}</small></span>
+            <span class="estado ${esc(item.status || 'rascunho')}">${rotuloStatus(item.status)}</span>
           </button>
-        `).join('') || '<p class="aviso">Nenhum BDO ainda.</p>'}
+        `).join('') || '<p class="vazio">Nenhum BDO ainda. Toque em Novo BDO para começar o dia.</p>'}
       </div>
     </main>
   `);
@@ -629,7 +640,7 @@ function desenharFluxo() {
   hidratarFotos();
   if (ultimaAnalise?.em_movimento && !ultimaAnalise?.no_aterro && !soLeitura && telaSimples !== 'ticket') {
     app.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = true; });
-    corpo?.insertAdjacentHTML('afterbegin', '<p class="aviso">Caminhão em movimento. Digitação bloqueada.</p>');
+    corpo?.insertAdjacentHTML('afterbegin', '<p class="aviso-movimento">Caminhão em movimento. Digitação bloqueada.</p>');
   }
   app.querySelector('#abrir-corrigir')?.addEventListener('click', () => {
     corrigindo = true;
@@ -642,19 +653,19 @@ function desenharFluxo() {
 
 function linhaTempoSimples() {
   const etapa = etapaPorRastreio(ultimaAnalise, bdo.payload);
-  const marcas = ['Na garagem', 'Na rota', 'No aterro', 'Na base'];
+  const marcas = ['Garagem', 'Rota', 'Aterro', 'Base'];
   const mapa = {
     'Na garagem': 0, 'Indo para a rota': 0, 'Na rota': 1, 'Indo para o aterro': 1,
     'No aterro': 2, 'Escolher destino': 2, 'Voltando para a base': 3, 'Na base': 3,
   };
   const atual = telaSimples === 'agora' || telaSimples === 'ticket' || telaSimples === 'destino' ? (mapa[etapa] ?? 0) : (
-    telaSimples === 'cabecalho' || telaSimples === 'equipe' || telaSimples === 'saida' ? 0 : 3
+    telaSimples === 'cabecalho' || telaSimples === 'equipe' || telaSimples === 'saida' || telaSimples === 'insp-saida' ? 0 : 3
   );
   return `<ol class="linha-tempo">${marcas.map((rot, i) => `<li class="${i === atual ? 'agora' : (i < atual ? 'feito' : '')}">${rot}</li>`).join('')}</ol>`;
 }
 
 function botoesSimples(rotulo) {
-  return `<button type="button" id="seguir-simples" style="width:100%;margin-top:.6rem">${rotulo}</button>`;
+  return `<button type="button" id="seguir-simples">${rotulo}</button>`;
 }
 
 function pararFluxo() {
@@ -873,7 +884,11 @@ function coletarRascunho() {
     if (num) t.numero = num.value;
     if (pe) t.peso_entrada = pe.value;
     if (ps) t.peso_saida = ps.value;
-    if (pe || ps) t.peso_liquido = pesoLiquido(t.peso_entrada, t.peso_saida);
+    if (pe || ps) {
+      t.peso_liquido = pesoLiquido(t.peso_entrada, t.peso_saida);
+      const liq = app.querySelector('#ticket-liquido');
+      if (liq) liq.textContent = Number(t.peso_liquido) > 0 ? `${formatarKg(t.peso_liquido)} kg` : '--';
+    }
   }
   const desc = app.querySelector('#descricao');
   if (desc) {
@@ -901,7 +916,7 @@ function atualizarTextosVivos() {
   if (kmEl && s) kmEl.textContent = v(s.km) || s.km?.rastreio || 'sem dado';
   const saidaEl = app.querySelector('#ticket-saida-hora');
   const atual = bdo?.payload?.viagens?.[bdo.payload.viagens.length - 1];
-  if (saidaEl) saidaEl.textContent = atual?.ticket?.saida_em ? formatarHoraBr(atual.ticket.saida_em) : 'sem dado';
+  if (saidaEl) saidaEl.textContent = atual?.ticket?.saida_em ? formatarHoraBr(atual.ticket.saida_em) : '--:--';
 }
 
 function ligarRascunho() {
@@ -1034,10 +1049,10 @@ function desenharDestino() {
     ${barra('Destino')}
     <main>
       <div class="card">
-        <p>Para onde agora?</p>
-        <button type="button" id="dest-mesma" style="width:100%;margin-bottom:.6rem">Voltar para a mesma rota</button>
-        <button type="button" id="dest-rota" style="width:100%;margin-bottom:.6rem">Outra rota (apoio)</button>
-        <button type="button" id="dest-base" style="width:100%">Base</button>
+        <h1>Para onde agora?</h1>
+        <button type="button" class="opcao" id="dest-mesma">${icone('caminhao')}<span>Voltar para a mesma rota<small>${esc(bdo.payload.viagens[bdo.payload.viagens.length - 1]?.rota_mapa || bdo.payload.rota_mapa || '')}</small></span></button>
+        <button type="button" class="opcao" id="dest-rota">${icone('destino')}<span>Outra rota (apoio)<small>Ajudar outro caminhão</small></span></button>
+        <button type="button" class="opcao" id="dest-base">${icone('garagem')}<span>Base<small>Encerrar a coleta de hoje</small></span></button>
         <div id="dest-extra"></div>
         <p class="erro" id="erro"></p>
       </div>
@@ -1054,8 +1069,8 @@ function desenharDestino() {
   app.querySelector('#dest-rota').onclick = async () => {
     extra.innerHTML = `
       <label>Rota da próxima viagem<select id="prox-rota">${opcoesRota('')}</select></label>
-      <button type="button" id="conf-rota" style="width:100%;margin-top:.6rem">Seguir</button>
-      <p class="aviso">Ou escolha um caminhão para apoio.</p>
+      <button type="button" id="conf-rota">Seguir</button>
+      <h2>Caminhões na rua agora</h2>
       <div id="apoio-lista"></div>
     `;
     app.querySelector('#conf-rota').onclick = () => {
@@ -1067,8 +1082,8 @@ function desenharDestino() {
     try { lista = await api('/api/rastreio/em-rota'); } catch { lista = []; }
     const apoio = extra.querySelector('#apoio-lista');
     apoio.innerHTML = lista.length
-      ? lista.map((c, i) => `<button type="button" class="secundario dest-apoio-item" data-i="${i}" style="width:100%;margin-bottom:.4rem">${esc(c.rota)} · ${esc(c.placa)}</button>`).join('')
-      : '<p class="aviso">sem dado</p>';
+      ? lista.map((c, i) => `<button type="button" class="secundario dest-apoio-item" data-i="${i}"><span class="placa-rota">${esc(c.rota)}</span> ${esc(c.placa)}</button>`).join('')
+      : '<p class="vazio">Nenhum caminhão encontrado agora. Escolha a rota na lista acima.</p>';
     apoio.querySelectorAll('.dest-apoio-item').forEach((btn) => {
       btn.onclick = () => {
         const item = lista[Number(btn.dataset.i)];
@@ -1163,7 +1178,7 @@ function desenharPasso() {
   if (nome === 'chegada') corpo.innerHTML = telaChegada(soLeitura);
   if (nome === 'mecanico') corpo.innerHTML = telaMecanico(soLeitura);
   if (nome === 'conclusao') corpo.innerHTML = telaConclusao(soLeitura);
-  if (nome === 'assinatura') corpo.innerHTML = '<p>Assine com o dedo.</p><canvas class="assina" id="assina"></canvas><button type="button" class="secundario" id="limpar-ass" style="width:100%;margin-top:.5rem">Limpar</button>';
+  if (nome === 'assinatura') corpo.innerHTML = '<p>Assine com o dedo.</p><canvas class="assina" id="assina"></canvas><button type="button" class="secundario" id="limpar-ass">Limpar</button>';
   if (nome === 'resumo') corpo.innerHTML = telaResumo();
   ligarCampos(nome, soLeitura);
   if (!soLeitura) ligarRascunho();
@@ -1195,7 +1210,7 @@ function desenharPasso() {
   hidratarFotos();
   if (ultimaAnalise?.em_movimento && !ultimaAnalise?.no_aterro && !soLeitura) {
     app.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = true; });
-    app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', '<p class="aviso">Caminhão em movimento. Digitação bloqueada.</p>');
+    app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', '<p class="aviso-movimento">Caminhão em movimento. Digitação bloqueada.</p>');
   }
   if (bdo.aviso_rota) app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', `<p class="erro">${esc(bdo.aviso_rota)}</p>`);
   app.querySelector('#voltar-agora')?.addEventListener('click', async () => {
@@ -1266,16 +1281,21 @@ function desenharPasso() {
   };
 }
 
+function resumoCabecalho(p) {
+  const turnoRot = { manha: 'manhã', tarde: 'tarde', noite: 'noite' }[p.turno] || p.turno || '';
+  return `${p.ativo ? `${p.ativo}, ` : ''}${formatarDataBr(p.data)}, turno da ${turnoRot}`;
+}
+
 function telaCabecalho(ro) {
   const p = bdo.payload;
   if (!p.data) p.data = hojeBrt();
   if (!p.turno) p.turno = turnoAgora();
   const opcoes = cache.ativos.map((a) => `<option value="${esc(a.placa)}" ${p.placa === a.placa ? 'selected' : ''}>${esc(a.rotulo)}</option>`).join('');
-  const turnoRot = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite' }[p.turno] || p.turno;
   return `
-    <label>Placa<select id="placa" ${ro ? 'disabled' : ''}><option value="">Escolha a placa</option>${opcoes}</select></label>
+    <div class="cena-caminhao" id="cena-caminhao" ${p.placa ? '' : 'hidden'}><img id="foto-caminhao" src="${fotoCaminhao(tipoDaPlaca(p.placa), 'esquerdo')}" alt=""></div>
+    <label>Placa do caminhão<select id="placa" ${ro ? 'disabled' : ''}><option value="">Escolha a placa</option>${opcoes}</select></label>
     <label>Rota<select id="rota_mapa" ${ro ? 'disabled' : ''}><option value="">Escolha a rota</option>${(cache.rotas || []).map((r) => `<option value="${esc(r.codigo)}" ${p.rota_mapa === r.codigo ? 'selected' : ''}>${esc(r.codigo)} · ${esc(r.nome || '')}</option>`).join('')}</select></label>
-    <p class="aviso" id="auto-cab">Prefixo ${esc(p.ativo || '—')} · ${esc(formatarDataBr(p.data))} · ${esc(turnoRot)} · ${esc(tipoDaPlaca(p.placa) === 'truck' ? 'truck' : (p.placa ? 'toco' : ''))}</p>
+    <p class="aviso" id="auto-cab">${esc(resumoCabecalho(p))}</p>
     <details class="corrigir-cab">
       <summary>Corrigir data, turno e prefixo</summary>
       <label>Prefixo<input id="ativo" value="${esc(p.ativo || '')}" ${ro ? 'disabled' : ''}></label>
@@ -1430,7 +1450,7 @@ function telaViagens(ro) {
     <label>Saída<input data-v="${i}" data-t="saida_hora" type="time" value="${String(viagem.ticket.saida_em || '').slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
     <label>Foto do ticket<input data-foto="${i}" type="file" accept="image/*" capture="environment" ${ro ? 'disabled' : ''}></label>
     ${viagem.ticket.foto_data || viagem.ticket.foto ? `<img class="foto" data-foto="${esc(viagem.ticket.foto_data || viagem.ticket.foto)}" alt="ticket">` : ''}
-  `).join('') + (ro ? '' : '<button type="button" class="secundario" id="mais-viagem" style="width:100%">Outra viagem</button>');
+  `).join('') + (ro ? '' : '<button type="button" class="secundario" id="mais-viagem">Outra viagem</button>');
 }
 
 function telaMecanico(ro) {
@@ -1477,8 +1497,8 @@ async function perguntarMotorista() {
     const box = document.createElement('div');
     box.className = 'card pergunta';
     box.innerHTML = `<p>${esc(pendente.texto)}</p>
-      <button type="button" id="perg-corrigir" class="secundario" style="width:100%;margin-bottom:.5rem">Corrigir</button>
-      <button type="button" id="perg-certo" style="width:100%">Está certo</button>`;
+      <button type="button" id="perg-corrigir" class="secundario">Corrigir</button>
+      <button type="button" id="perg-certo">Está certo</button>`;
     app.querySelector('#corpo')?.prepend(box);
     box.querySelector('#perg-corrigir').onclick = () => resolve(false);
     box.querySelector('#perg-certo').onclick = () => {
@@ -1528,11 +1548,13 @@ function ligarCampos(nome, ro) {
         const ativo = app.querySelector('#ativo');
         if (ativo) ativo.value = a.prefixo || '';
       }
-      const auto = app.querySelector('#auto-cab');
-      if (auto) {
-        const turnoRot = { manha: 'Manhã', tarde: 'Tarde', noite: 'Noite' }[bdo.payload.turno] || bdo.payload.turno;
-        auto.textContent = `Prefixo ${bdo.payload.ativo || '—'} · ${formatarDataBr(bdo.payload.data)} · ${turnoRot} · ${placa ? tipoDaPlaca(placa) : ''}`;
+      const cena = app.querySelector('#cena-caminhao');
+      if (cena) {
+        cena.hidden = !placa;
+        cena.querySelector('img').src = fotoCaminhao(tipoDaPlaca(placa), 'esquerdo');
       }
+      const auto = app.querySelector('#auto-cab');
+      if (auto) auto.textContent = resumoCabecalho(bdo.payload);
     };
   }
   app.querySelectorAll('[data-sn]').forEach((box) => {
@@ -1829,23 +1851,23 @@ function telaEquipeSimples(ro) {
   if (!p.equipe_modo) p.equipe_modo = nomes.length ? 'pergunta' : 'busca';
   if (p.equipe_modo === 'pergunta') {
     return `
-      <p>Mesma equipe do último BDO?</p>
-      <p class="aviso">${esc(nomes.join(', ') || 'sem dado')}</p>
-      <button type="button" id="equipe-sim" style="width:100%;margin-bottom:.5rem" ${ro ? 'disabled' : ''}>Sim</button>
-      <button type="button" id="equipe-nao" class="secundario" style="width:100%" ${ro ? 'disabled' : ''}>Não</button>
+      <h1>Mesma equipe do último BDO?</h1>
+      <ul class="nomes">${nomes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+      <button type="button" id="equipe-sim" ${ro ? 'disabled' : ''}>Sim</button>
+      <button type="button" id="equipe-nao" class="secundario" ${ro ? 'disabled' : ''}>Não</button>
     `;
   }
   const lista = filtrarPessoa(cache.colaboradores, buscaEquipeSimples).filter((c) => c.papel === 'coletor' || c.papel === 'fiscal' || /coletor|fiscal|gari/i.test(c.cargo || ''));
   const ids = [...(p.coletores || []), p.fiscal_id].filter(Boolean);
   return `
-    <p>Motorista: ${esc(p.motorista_nome || usuario?.nome || '')}</p>
+    <h1>Quem vai com você?</h1>
     <div class="etiquetas">${ids.map((id) => {
       const c = cache.colaboradores.find((x) => String(x.id) === String(id));
-      return `<button type="button" class="pill" data-remove="${id}" ${ro ? 'disabled' : ''}>${esc(c?.nome || id)}</button>`;
+      return `<button type="button" class="pill" data-remove="${id}" ${ro ? 'disabled' : ''}>${esc(c?.nome || id)}<span aria-label="tirar">×</span></button>`;
     }).join('') || '<span class="aviso">Ninguém escolhido ainda.</span>'}</div>
-    <label>Nome ou matrícula<input id="busca-equipe" value="${esc(buscaEquipeSimples)}" ${ro ? 'disabled' : ''}></label>
-    <div class="lista">${lista.slice(0, 8).map((c) => `<button type="button" class="item" data-add="${c.id}" ${ro ? 'disabled' : ''}>${esc(c.nome)} · ${esc(c.matricula || '')} · ${esc(c.cargo || '')}</button>`).join('')}</div>
-    ${p.perguntar_sem_coletor ? '<p>Nenhum coletor. Seguir mesmo assim?</p><button type="button" id="sem-coletor-sim" style="width:100%;margin-bottom:.5rem">Sim</button><button type="button" id="sem-coletor-nao" class="secundario" style="width:100%">Não</button>' : botoesSimples('Continuar')}
+    <label>Buscar por nome ou matrícula<input id="busca-equipe" value="${esc(buscaEquipeSimples)}" ${ro ? 'disabled' : ''}></label>
+    <div class="lista">${lista.filter((c) => !ids.map(String).includes(String(c.id))).slice(0, 8).map((c) => `<button type="button" class="item" data-add="${c.id}" ${ro ? 'disabled' : ''}><span>${esc(c.nome)}<small>${esc([c.matricula, c.cargo].filter(Boolean).join(', '))}</small></span></button>`).join('')}</div>
+    ${p.perguntar_sem_coletor ? '<p>Nenhum coletor. Seguir mesmo assim?</p><button type="button" id="sem-coletor-sim">Sim</button><button type="button" id="sem-coletor-nao" class="secundario">Não</button>' : botoesSimples('Continuar')}
   `;
 }
 
@@ -1853,7 +1875,8 @@ function telaSaidaSimples(ro) {
   const s = bdo.payload.saida;
   const hora = s.hora?.rastreio || valorCampoHora(s.hora);
   return `
-    <p class="aviso">Horário automático: ${hora ? formatarHoraBr(hora) : 'sem dado'}</p>
+    <h1>Painel do caminhão</h1>
+    <p class="aviso">${hora ? `Saída às ${formatarHoraBr(hora)}, pelo rastreador.` : 'O horário de saída entra sozinho quando o caminhão sair da base.'}</p>
     <label>Km do painel<input id="km" inputmode="numeric" value="${esc(v(s.km))}" ${ro ? 'disabled' : ''}></label>
     <label>Horímetro<input id="horimetro" inputmode="decimal" value="${esc(v(s.horimetro))}" ${ro ? 'disabled' : ''}></label>
     ${botoesSimples('Continuar')}
@@ -1877,7 +1900,7 @@ function linhaRota(r) {
   const ini = formatarHoraBr(r.chegada_hora?.rastreio || r.chegada_hora?.motorista) || '--:--';
   const fim = formatarHoraBr(r.saida_hora?.rastreio || r.saida_hora?.motorista) || '--:--';
   const min = Number(r.minutos);
-  return `${r.codigo} ${ini}–${fim}${Number.isFinite(min) && min > 0 ? ` · ${min} min` : ''}`;
+  return `${r.codigo} ${ini}–${fim}${Number.isFinite(min) && min > 0 ? ` (${duracao(min)})` : ''}`;
 }
 
 function listaViagensDia() {
@@ -1889,11 +1912,11 @@ function listaViagensDia() {
     const outras = rotas.filter((r) => r !== principal);
     const setor = `${formatarHoraBr(vg.setor?.chegada_hora?.rastreio || v(vg.setor?.chegada_hora)) || '--:--'}–${formatarHoraBr(vg.setor?.saida_hora?.rastreio || v(vg.setor?.saida_hora)) || '--:--'}`;
     const aterro = vg.aterro?.chegada_hora?.rastreio
-      ? `aterro ${formatarHoraBr(vg.aterro.chegada_hora.rastreio)}–${formatarHoraBr(vg.aterro.saida_hora?.rastreio) || '--:--'}`
+      ? `Aterro ${formatarHoraBr(vg.aterro.chegada_hora.rastreio)}–${formatarHoraBr(vg.aterro.saida_hora?.rastreio) || '--:--'}`
       : '';
-    const destaque = principal ? `<strong class="rota-informada">${esc(linhaRota(principal))}</strong>` : esc(setor);
-    const tambem = outras.length ? `<div class="tambem">Também passou por: ${esc(outras.map(linhaRota).join(' · '))}</div>` : '';
-    return `<li><strong>Viagem ${i + 1}</strong> ${destaque} ${tambem} ${esc(aterro)}</li>`;
+    const destaque = principal ? `<strong class="rota-informada">${esc(linhaRota(principal))}</strong>` : `<strong class="rota-informada">${esc(informada)} ${esc(setor)}</strong>`;
+    const tambem = outras.length ? `<div class="tambem">Também passou por: ${esc(outras.map(linhaRota).join(', '))}</div>` : '';
+    return `<li><span class="vg-n">${i + 1}ª viagem</span><div>${destaque}${aterro ? `<div>${esc(aterro)}</div>` : ''}${tambem}</div></li>`;
   }).join('')}</ol>`;
 }
 
@@ -1907,28 +1930,29 @@ function telaAgora(ro) {
   p.etapa_vista = etapa;
   const inicio = inicioDaEtapa(etapa, ultimaAnalise, p);
   const decorrido = minutosDecorridos(inicio, ultimaAnalise?.ultimo?.em || agoraLocal());
-  const rota = p.viagens?.[p.viagens.length - 1]?.rota_mapa || p.rota_mapa || 'sem dado';
+  const rota = p.viagens?.[p.viagens.length - 1]?.rota_mapa || p.rota_mapa || '';
+  const alvo = {
+    'Na garagem': rota, 'Indo para a rota': rota, 'Na rota': rota, 'Indo para o aterro': 'Aterro', 'Voltando para a base': 'Base',
+  }[etapa] || '';
   const almoco = p.almoco || {};
   const almocoAberto = v(almoco.inicio) && !v(almoco.termino);
   let botao = '';
-  if (semSinal && podeAvancarManual()) botao = `<button type="button" id="avancar-etapa" style="width:100%">${etapa === 'Na base' ? 'Cheguei na base' : 'Avançar etapa'}</button>`;
-  else if (!semSinal && etapa === 'No aterro' && !p.viagens?.[p.viagens.length - 1]?.ticket?.numero) botao = '<button type="button" id="abrir-ticket" style="width:100%">Preencher ticket</button>';
-  else if (!semSinal && etapa === 'Escolher destino') botao = '<button type="button" id="abrir-destino" style="width:100%">Escolher destino</button>';
-  else if (!semSinal && etapa === 'Na base') botao = '<button type="button" id="abrir-chegada" style="width:100%">Informar chegada</button>';
-  const almocoBtn = `<button type="button" class="secundario" id="almoco-btn" style="width:100%;margin-top:.6rem">${almocoAberto ? 'Voltei do almoço' : 'Comecei o almoço'}</button>`;
+  if (semSinal && podeAvancarManual()) botao = `<button type="button" id="avancar-etapa">${etapa === 'Na base' ? 'Cheguei na base' : 'Avançar etapa'}</button>`;
+  else if (!semSinal && etapa === 'No aterro' && !p.viagens?.[p.viagens.length - 1]?.ticket?.numero) botao = '<button type="button" id="abrir-ticket">Preencher ticket</button>';
+  else if (!semSinal && etapa === 'Escolher destino') botao = '<button type="button" id="abrir-destino">Escolher destino</button>';
+  else if (!semSinal && etapa === 'Na base') botao = '<button type="button" id="abrir-chegada">Informar chegada</button>';
+  const almocoBtn = `<button type="button" class="secundario" id="almoco-btn">${almocoAberto ? 'Voltei do almoço' : 'Comecei o almoço'}</button>`;
   const atual = p.viagens?.[p.viagens.length - 1];
   const sairSemAterro = !semSinal && atual && !atual.aterro?.chegada_hora?.rastreio && (etapa === 'Indo para o aterro' || etapa === 'Na rota')
-    ? '<button type="button" class="secundario" id="sair-sem-aterro" style="width:100%;margin-top:.6rem">Sair da rota sem ir ao aterro</button>'
+    ? '<button type="button" class="secundario" id="sair-sem-aterro">Sair da rota sem ir ao aterro</button>'
     : '';
   return `
     <div class="agora-etapa etapa-${esc(etapa).replace(/\s+/g, '-')}">
-      <div class="agora-icone">${iconeEtapa(etapa)}</div>
-      <p class="etapa-agora">${esc(etapa)}</p>
-      <p class="agora-tempo">${decorrido || '0 min'}</p>
+      <p class="etapa-agora"><span class="agora-icone">${iconeEtapa(etapa)}</span>${esc(etapa)}</p>
+      ${alvo ? `<p class="agora-alvo">${esc(alvo)}</p>` : ''}
+      <p class="agora-tempo"><strong>${decorrido || '0 min'}</strong>${inicio ? ` desde ${formatarHoraBr(inicio)}` : ''}</p>
     </div>
-    <p>Rota ${esc(rota)}</p>
-    <p class="aviso">Início da etapa: ${inicio ? formatarHoraBr(inicio) : 'sem dado'}</p>
-    ${semSinal ? `<p class="aviso">Sem sinal, última atualização ${esc(horaAtualizacao())}</p>` : ''}
+    ${semSinal ? `<p class="aviso-movimento">Sem sinal do rastreador, última atualização ${esc(horaAtualizacao())}</p>` : ''}
     ${listaViagensDia()}
     ${botao}
     ${sairSemAterro}
@@ -1947,8 +1971,9 @@ function telaTicketSimples(ro) {
   const foto = viagem.ticket.foto_data || viagem.ticket.foto;
   if (ticketPasso === 'foto' || !foto) {
     return `
-      <p>Foto do ticket</p>
-      <label class="btn-camera">Tirar foto do ticket<input id="foto-ticket" type="file" accept="image/*" capture="environment" ${ro ? 'disabled' : ''}></label>
+      <h1>Foto do ticket da balança</h1>
+      <p class="aviso">Deixe o papel inteiro dentro da foto, sem sombra.</p>
+      <label class="btn-camera">${icone('camera')}Tirar foto do ticket<input id="foto-ticket" type="file" accept="image/*" capture="environment" ${ro ? 'disabled' : ''}></label>
       ${foto ? `<img class="foto" data-foto="${esc(foto)}" alt="ticket">` : ''}
     `;
   }
@@ -1956,18 +1981,19 @@ function telaTicketSimples(ro) {
   viagem.ticket.peso_liquido = liquido;
   if (ticketPasso === 'confirma' && liquido) {
     return `
-      <p class="etapa-agora">${esc(formatarKg(liquido))} kg, igual ao ticket?</p>
-      <button type="button" id="ticket-igual" style="width:100%;margin-bottom:.5rem">Sim</button>
-      <button type="button" id="ticket-corrigir-peso" class="secundario" style="width:100%">Corrigir</button>
+      <h1>O peso líquido é igual ao do ticket?</h1>
+      <p class="peso">${esc(formatarKg(liquido))} <small>kg</small></p>
+      <button type="button" id="ticket-igual">Sim</button>
+      <button type="button" id="ticket-corrigir-peso" class="secundario">Corrigir</button>
     `;
   }
   return `
     ${foto ? `<img class="foto" data-foto="${esc(foto)}" alt="ticket">` : ''}
-    <label>Nº<input id="ticket-numero" inputmode="numeric" value="${esc(viagem.ticket.numero || '')}" ${ro ? 'disabled' : ''}></label>
-    <label>Peso de entrada<input id="ticket-entrada" inputmode="decimal" value="${esc(viagem.ticket.peso_entrada || '')}" ${ro ? 'disabled' : ''}></label>
-    <label>Peso de saída<input id="ticket-saida" inputmode="decimal" value="${esc(viagem.ticket.peso_saida || '')}" ${ro ? 'disabled' : ''}></label>
-    <p class="aviso">Líquido: ${liquido ? `${formatarKg(liquido)} kg` : 'sem dado'}</p>
-    <p class="aviso">Entrada ${viagem.ticket.entrada_em ? formatarHoraBr(viagem.ticket.entrada_em) : 'sem dado'} · Saída <span id="ticket-saida-hora">${viagem.ticket.saida_em ? formatarHoraBr(viagem.ticket.saida_em) : 'sem dado'}</span></p>
+    <label>Número do ticket<input id="ticket-numero" inputmode="numeric" value="${esc(viagem.ticket.numero || '')}" ${ro ? 'disabled' : ''}></label>
+    <div class="dupla"><label>Peso de entrada<input id="ticket-entrada" inputmode="decimal" value="${esc(viagem.ticket.peso_entrada || '')}" ${ro ? 'disabled' : ''}></label>
+    <label>Peso de saída<input id="ticket-saida" inputmode="decimal" value="${esc(viagem.ticket.peso_saida || '')}" ${ro ? 'disabled' : ''}></label></div>
+    <p class="liquido">Peso líquido <strong id="ticket-liquido">${liquido ? `${formatarKg(liquido)} kg` : '--'}</strong></p>
+    <p class="aviso">Entrada no aterro ${viagem.ticket.entrada_em ? formatarHoraBr(viagem.ticket.entrada_em) : '--:--'}, saída <span id="ticket-saida-hora">${viagem.ticket.saida_em ? formatarHoraBr(viagem.ticket.saida_em) : '--:--'}</span></p>
     ${botoesSimples('Continuar')}
   `;
 }
@@ -1975,8 +2001,11 @@ function telaTicketSimples(ro) {
 function telaChegadaSimples(ro) {
   const s = bdo.payload.chegada;
   return `
-    <p class="aviso">Horário: <span id="chegada-hora">${s.hora?.rastreio || v(s.hora) ? formatarHoraBr(s.hora?.rastreio || v(s.hora)) : 'sem dado'}</span></p>
-    <p>Km calculado: <span id="chegada-km">${esc(v(s.km) || s.km?.rastreio || 'sem dado')}</span></p>
+    <h1>Você chegou na base</h1>
+    <div class="calc">
+      <div>Chegada<strong id="chegada-hora">${s.hora?.rastreio || v(s.hora) ? formatarHoraBr(s.hora?.rastreio || v(s.hora)) : 'sem dado'}</strong></div>
+      <div>Km calculado<strong id="chegada-km">${esc(v(s.km) || s.km?.rastreio || 'sem dado')}</strong></div>
+    </div>
     <label>Horímetro<input id="horimetro" inputmode="decimal" value="${esc(v(s.horimetro))}" ${ro ? 'disabled' : ''}></label>
     ${botoesSimples('Confirmar km')}
   `;
@@ -1998,9 +2027,9 @@ function telaFechamento(ro) {
     <p>Serviço concluído?</p>
     ${sn('concluido', bdo.payload.concluido, ro)}
     ${bdo.payload.concluido === false ? `<label>Justificativa<textarea id="justificativa" ${ro ? 'disabled' : ''}>${esc(bdo.payload.justificativa || '')}</textarea></label>` : ''}
-    <p>Assine com o dedo.</p>
+    <p>Assine com o dedo</p>
     <canvas class="assina" id="assina"></canvas>
-    <button type="button" class="secundario" id="limpar-ass" style="width:100%;margin-top:.5rem">Limpar</button>
+    <button type="button" class="secundario" id="limpar-ass">Limpar assinatura</button>
     ${botoesSimples(ro ? 'Fechar' : 'Enviar')}
   `;
 }
@@ -2240,29 +2269,28 @@ async function desenharTrafego() {
     lista = (await kvGet('trafego_colab')) || [];
   }
   try { bdos = await api('/api/bdos'); } catch { bdos = []; }
-  const alertas = bdos.flatMap((b) => (b.alertas || []).map((a) => `${b.data || ''} ${b.roteiro || ''}: ${a}`));
+  const alertas = bdos.flatMap((b) => (b.alertas || []).map((a) => `${formatarDataBr(b.data)} ${b.roteiro || ''}: ${a}`));
   const visiveis = filtrarTrafego(lista, buscaTrafego, soMotoristasTrafego);
   html(`
     ${barra('Tráfego')}
     <main>
-      <div class="card">
-        <p>Funcionários: ${status.token_configurado ? 'token configurado' : 'sem token'}</p>
-        <p>Colaboradores ativos: ${status.colaboradores_ativos || 0}</p>
-        <p class="aviso">${status.ultima ? `${status.ultima.ok ? 'Última sync ok' : 'Última sync falhou'} · ${status.ultima.em}` : 'Ainda não sincronizado'}</p>
+      <div class="card painel">
+        <h1>${status.colaboradores_ativos || 0} colaboradores ativos</h1>
+        <p class="aviso">${status.ultima ? `${status.ultima.ok ? 'Atualizado em' : 'A atualização falhou em'} ${formatarDataBr(status.ultima.em)} às ${formatarHoraBr(status.ultima.em)}` : 'Lista ainda não atualizada'}${status.token_configurado ? '' : '. Falta o token da API de Funcionários.'}</p>
         ${status.ultima && !status.ultima.ok ? `<p class="erro">${status.ultima.detalhe || ''}</p>` : ''}
         ${status.homonimos ? `<p class="erro">Há nomes repetidos na mesma empresa. Não foram juntados.</p>` : ''}
-        <button type="button" id="atualizar" style="width:100%">Atualizar colaboradores</button>
+        <button type="button" id="atualizar">Atualizar colaboradores</button>
         <label>Buscar nome ou matrícula<input id="busca-trafego" value="${esc(buscaTrafego)}"></label>
-        <label><input id="so-mot" type="checkbox" ${soMotoristasTrafego ? 'checked' : ''}> Só motoristas</label>
+        <label class="marcar"><input id="so-mot" type="checkbox" ${soMotoristasTrafego ? 'checked' : ''}> Só motoristas</label>
         <p class="erro" id="erro"></p>
       </div>
-      ${alertas.length ? `<div class="card"><p class="erro">Alertas</p>${alertas.map((a) => `<p class="aviso">${esc(a)}</p>`).join('')}</div>` : ''}
-      <div class="lista">
+      ${alertas.length ? `<div class="card alertas"><h2>Alertas dos BDOs</h2><ul>${alertas.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
+      <div class="lista pessoas">
         ${visiveis.map((c) => `
           <div class="item">
-            <span>${esc(c.nome)}<br><small>${esc(c.matricula || 'sem matrícula')} · ${esc(c.cargo || 'sem cargo')} · ${c.ativo ? 'ativo' : 'inativo'}${c.homonimo ? ' · homônimo' : ''}</small></span>
-            <span>
-              <input data-mat="${c.id}" value="${esc(c.matricula || '')}" placeholder="Matrícula" inputmode="numeric" style="width:7rem;margin-bottom:.3rem">
+            <span>${esc(c.nome)}<small>${esc(c.cargo || 'sem cargo')}, ${c.ativo ? 'ativo' : 'inativo'}${c.homonimo ? ', nome repetido' : ''}</small></span>
+            <span class="acoes-pessoa">
+              <input data-mat="${c.id}" value="${esc(c.matricula || '')}" placeholder="Matrícula" inputmode="numeric">
               <button type="button" data-lib="${c.id}">Liberar</button>
               <button type="button" class="secundario" data-pin="${c.id}">Redefinir PIN</button>
             </span>

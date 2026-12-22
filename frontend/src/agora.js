@@ -1,3 +1,5 @@
+import { icone } from './icones.js';
+
 export const ETAPAS_AGORA = [
   'Na garagem',
   'Indo para a rota',
@@ -144,16 +146,16 @@ export function minutosDecorridos(inicioIso, agoraIso) {
 }
 
 export function iconeEtapa(etapa) {
-  return {
-    'Na garagem': '⌂',
-    'Indo para a rota': '➜',
-    'Na rota': '▣',
-    'Indo para o aterro': '➜',
-    'No aterro': '⚖',
-    'Escolher destino': '☰',
-    'Voltando para a base': '↩',
-    'Na base': '⌂',
-  }[etapa] || '●';
+  return icone({
+    'Na garagem': 'garagem',
+    'Indo para a rota': 'seguir',
+    'Na rota': 'caminhao',
+    'Indo para o aterro': 'seguir',
+    'No aterro': 'balanca',
+    'Escolher destino': 'destino',
+    'Voltando para a base': 'voltar',
+    'Na base': 'garagem',
+  }[etapa] || 'caminhao');
 }
 
 export function filtrarPessoa(lista, termo) {

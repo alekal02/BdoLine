@@ -1,3 +1,5 @@
+import { icone, fotoCaminhao } from './icones.js';
+
 const TRUCKS = new Set(['VCK0D86', 'VBB5G81', 'VBD5E96', 'VBE5G52', 'VCE0E14', 'SCN4B49', 'SCN2I79']);
 
 const BASE = [
@@ -5,54 +7,54 @@ const BASE = [
     id: 'frente',
     titulo: 'Frente',
     pecas: [
-      { id: 'lanternas', rotulo: 'Lanternas e faróis', campo: 'lanternas', icone: '💡' },
-      { id: 'setas', rotulo: 'Setas e pisca-alerta', campo: 'setas', icone: '↔' },
-      { id: 'agua', rotulo: 'Água do radiador', campo: 'agua', icone: '💧' },
-      { id: 'oleo', rotulo: 'Óleo do motor', campo: 'oleo', icone: '🛢' },
+      { id: 'lanternas', rotulo: 'Lanternas e faróis', campo: 'lanternas', icone: 'farol' },
+      { id: 'setas', rotulo: 'Setas e pisca-alerta', campo: 'setas', icone: 'setas' },
+      { id: 'agua', rotulo: 'Água do radiador', campo: 'agua', icone: 'gota' },
+      { id: 'oleo', rotulo: 'Óleo do motor', campo: 'oleo', icone: 'oleo' },
     ],
   },
   {
     id: 'esquerdo',
     titulo: 'Lado esquerdo',
     pecas: [
-      { id: 'pneu_de', rotulo: 'Pneu dianteiro esquerdo', pneu: 'dianteiro esquerdo', icone: '⬤' },
-      { id: 'pneu_te', rotulo: 'Pneu traseiro esquerdo', pneu: 'traseiro esquerdo', icone: '⬤', duplo: true },
-      { id: 'lataria_esq', rotulo: 'Lataria esquerda', campo: 'cabine_danificada', invertido: true, icone: '▣' },
+      { id: 'pneu_de', rotulo: 'Pneu dianteiro esquerdo', pneu: 'dianteiro esquerdo', icone: 'pneu' },
+      { id: 'pneu_te', rotulo: 'Pneu traseiro esquerdo', pneu: 'traseiro esquerdo', icone: 'pneu', duplo: true },
+      { id: 'lataria_esq', rotulo: 'Lataria esquerda', campo: 'cabine_danificada', invertido: true, icone: 'lataria' },
     ],
   },
   {
     id: 'traseira',
     titulo: 'Traseira',
     pecas: [
-      { id: 'stop', rotulo: 'Lanternas stop', campo: 'stop', icone: '●' },
-      { id: 'auxiliares', rotulo: 'Lanternas auxiliares', campo: 'auxiliares', icone: '●' },
-      { id: 'chorume', rotulo: 'Caixa de chorume', campo: 'chorume', icone: '▭' },
+      { id: 'stop', rotulo: 'Lanternas stop', campo: 'stop', icone: 'lanterna' },
+      { id: 'auxiliares', rotulo: 'Lanternas auxiliares', campo: 'auxiliares', icone: 'lanterna' },
+      { id: 'chorume', rotulo: 'Caixa de chorume', campo: 'chorume', icone: 'caixa' },
     ],
   },
   {
     id: 'direito',
     titulo: 'Lado direito',
     pecas: [
-      { id: 'pneu_dd', rotulo: 'Pneu dianteiro direito', pneu: 'dianteiro direito', icone: '⬤' },
-      { id: 'pneu_td', rotulo: 'Pneu traseiro direito', pneu: 'traseiro direito', icone: '⬤', duplo: true },
-      { id: 'lataria_dir', rotulo: 'Lataria direita', campo: 'cabine_danificada', invertido: true, icone: '▣' },
+      { id: 'pneu_dd', rotulo: 'Pneu dianteiro direito', pneu: 'dianteiro direito', icone: 'pneu' },
+      { id: 'pneu_td', rotulo: 'Pneu traseiro direito', pneu: 'traseiro direito', icone: 'pneu', duplo: true },
+      { id: 'lataria_dir', rotulo: 'Lataria direita', campo: 'cabine_danificada', invertido: true, icone: 'lataria' },
     ],
   },
   {
     id: 'cabine',
     titulo: 'Cabine',
     pecas: [
-      { id: 'extintor', rotulo: 'Extintor', campo: 'extintor', icone: '🧯' },
-      { id: 'triangulo', rotulo: 'Triângulo', campo: 'triangulo', icone: '△' },
-      { id: 'radio', rotulo: 'Rádio', campo: 'radio', icone: '📻' },
-      { id: 'velocimetro', rotulo: 'Velocímetro', campo: 'velocimetro', icone: '⏱' },
-      { id: 'cabine', rotulo: 'Cabine limpa', campo: 'cabine_limpa', icone: '✦' },
+      { id: 'extintor', rotulo: 'Extintor', campo: 'extintor', icone: 'extintor' },
+      { id: 'triangulo', rotulo: 'Triângulo', campo: 'triangulo', icone: 'triangulo' },
+      { id: 'radio', rotulo: 'Rádio', campo: 'radio', icone: 'radio' },
+      { id: 'velocimetro', rotulo: 'Velocímetro', campo: 'velocimetro', icone: 'velocimetro' },
+      { id: 'cabine', rotulo: 'Cabine limpa', campo: 'cabine_limpa', icone: 'limpo' },
     ],
   },
 ];
 
-const PNEU_UE = { id: 'pneu_ue', rotulo: 'Pneu do último eixo, esquerdo', pneu: 'último eixo esquerdo', icone: '⬤', duplo: true };
-const PNEU_UD = { id: 'pneu_ud', rotulo: 'Pneu do último eixo, direito', pneu: 'último eixo direito', icone: '⬤', duplo: true };
+const PNEU_UE = { id: 'pneu_ue', rotulo: 'Pneu do último eixo, esquerdo', pneu: 'último eixo esquerdo', icone: 'pneu', duplo: true };
+const PNEU_UD = { id: 'pneu_ud', rotulo: 'Pneu do último eixo, direito', pneu: 'último eixo direito', icone: 'pneu', duplo: true };
 
 export function tipoDaPlaca(placa) {
   const n = String(placa || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -215,63 +217,6 @@ export function textoLiberacao(insp, tipo = 'toco') {
   return n ? `${n} defeitos avisados ao Tráfego` : 'Caminhão liberado';
 }
 
-function corSvg(id, estados) {
-  const e = estados[id];
-  if (e === 'ok') return '#2f9e44';
-  if (e === 'defeito') return '#c92a2a';
-  if (e === 'pendente') return '#e67700';
-  return '#d7e0d4';
-}
-
-function svgCaminhao(parada, estados, tipo) {
-  const c = (id) => corSvg(id, estados);
-  const roda = (id, cx, cy) => `<circle data-peca="${id}" cx="${cx}" cy="${cy}" r="16" fill="${c(id) === '#d7e0d4' ? '#222' : c(id)}" stroke="#111"/>`;
-  const truck = tipo === 'truck';
-  const vistas = {
-    frente: `
-      <rect x="70" y="36" width="180" height="96" rx="10" fill="#f4f7f2" stroke="#1f4f8a" stroke-width="3"/>
-      <rect data-peca="agua" x="100" y="58" width="120" height="28" rx="4" fill="${c('agua')}"/>
-      <rect data-peca="oleo" x="110" y="92" width="100" height="18" rx="3" fill="${c('oleo')}"/>
-      <rect data-peca="lanternas" x="78" y="100" width="24" height="16" rx="3" fill="${c('lanternas')}"/>
-      <rect data-peca="lanternas" x="218" y="100" width="24" height="16" rx="3" fill="${c('lanternas')}"/>
-      <rect data-peca="setas" x="62" y="70" width="14" height="22" rx="3" fill="${c('setas')}"/>
-      <rect data-peca="setas" x="244" y="70" width="14" height="22" rx="3" fill="${c('setas')}"/>
-      ${roda('', 96, 158)}${roda('', 224, 158)}`,
-    esquerdo: `
-      <rect x="28" y="48" width="62" height="68" rx="6" fill="#f7f7f7" stroke="#1f4f8a" stroke-width="3"/>
-      <path d="M40 58 L78 48" stroke="#9ec5e8" stroke-width="6"/>
-      <rect data-peca="lataria_esq" x="96" y="42" width="${truck ? 190 : 168}" height="78" rx="18" fill="${c('lataria_esq')}"/>
-      ${roda('pneu_de', 62, 150)}
-      ${roda('pneu_te', truck ? 168 : 210, 150)}
-      ${truck ? roda('pneu_ue', 248, 150) : ''}`,
-    traseira: `
-      <path d="M90 40 L230 40 L248 78 L248 130 L72 130 L72 78 Z" fill="#1f7a34"/>
-      <rect data-peca="stop" x="86" y="58" width="22" height="28" rx="3" fill="${c('stop')}"/>
-      <rect data-peca="stop" x="212" y="58" width="22" height="28" rx="3" fill="${c('stop')}"/>
-      <rect data-peca="auxiliares" x="86" y="92" width="22" height="22" rx="3" fill="${c('auxiliares')}"/>
-      <rect data-peca="auxiliares" x="212" y="92" width="22" height="22" rx="3" fill="${c('auxiliares')}"/>
-      <rect data-peca="chorume" x="110" y="148" width="100" height="22" rx="4" fill="${c('chorume')}"/>
-      ${roda('', 96, 158)}${roda('', 224, 158)}`,
-    direito: `
-      <rect data-peca="lataria_dir" x="${truck ? 28 : 48}" y="42" width="${truck ? 190 : 168}" height="78" rx="18" fill="${c('lataria_dir')}"/>
-      <rect x="230" y="48" width="62" height="68" rx="6" fill="#f7f7f7" stroke="#1f4f8a" stroke-width="3"/>
-      ${truck ? roda('pneu_ud', 58, 150) : ''}
-      ${roda('pneu_td', truck ? 140 : 100, 150)}
-      ${roda('pneu_dd', 250, 150)}`,
-    cabine: `
-      <rect data-peca="cabine" x="48" y="28" width="224" height="130" rx="10" fill="${c('cabine') === '#d7e0d4' ? '#e8eef5' : c('cabine')}" stroke="#1f4f8a"/>
-      <rect data-peca="velocimetro" x="120" y="46" width="80" height="28" rx="6" fill="${c('velocimetro')}"/>
-      <rect data-peca="radio" x="150" y="88" width="48" height="16" rx="3" fill="${c('radio')}"/>
-      <rect data-peca="extintor" x="72" y="86" width="16" height="40" rx="4" fill="${c('extintor')}"/>
-      <rect data-peca="triangulo" x="220" y="100" width="28" height="22" rx="2" fill="${c('triangulo')}"/>`,
-    geral: `
-      <rect x="36" y="52" width="58" height="62" rx="6" fill="#f7f7f7" stroke="#1f4f8a" stroke-width="3"/>
-      <rect x="94" y="40" width="190" height="78" rx="18" fill="#1f7a34"/>
-      ${roda('', 64, 150)}${roda('', truck ? 170 : 220, 150)}${truck ? roda('', 250, 150) : ''}`,
-  };
-  return `<svg class="caminhao-2d" viewBox="0 0 320 190" role="img" aria-label="Caminhão ${parada}">${vistas[parada] || vistas.geral}</svg>`;
-}
-
 function forcar2d() {
   const q = new URLSearchParams(location.search);
   return q.get('modo') === '2d' || localStorage.getItem('bdoline_2d') === '1';
@@ -286,12 +231,12 @@ export function htmlChecklist() {
         <canvas id="canvas-3d" hidden></canvas>
         <div id="vista-2d"></div>
       </div>
-      <button type="button" class="tudo-certo" id="tudo-certo">✓ Tudo certo aqui</button>
+      <p class="dica-peca">Toque só na peça com defeito.</p>
+      <button type="button" class="tudo-certo" id="tudo-certo">Tudo certo aqui</button>
       <div class="pecas-parada" id="pecas-parada"></div>
       <div id="perguntas-extra" hidden></div>
       <div id="painel-defeito" hidden></div>
       <p class="liberacao" id="liberacao" hidden></p>
-      <p class="aviso">Nada vem marcado antes do toque. Defeito avisa o Tráfego e não impede a saída.</p>
       <p class="erro" id="aviso-defeito" hidden></p>
     </div>
   `;
@@ -333,12 +278,7 @@ export async function montarChecklist({
       vista.irPara(paradaId);
       vista.pintar(estados, destaque);
     } else {
-      vista2d.innerHTML = svgCaminhao(paradaId, estados, tipo);
-      vista2d.querySelectorAll('[data-peca]').forEach((el) => {
-        if (!el.getAttribute('data-peca')) return;
-        el.style.cursor = soLeitura ? 'default' : 'pointer';
-        el.addEventListener('click', () => tocarPeca(el.getAttribute('data-peca')));
-      });
+      vista2d.innerHTML = `<img class="caminhao-2d" src="${fotoCaminhao(tipo, paradaId)}" alt="">`;
     }
   }
 
@@ -350,7 +290,7 @@ export async function montarChecklist({
 
   function desenharPerguntas() {
     fase = 'perguntas';
-    titulo.textContent = 'Perguntas à parte';
+    titulo.textContent = 'Limpeza e ferramentas';
     pecasEl.innerHTML = '';
     btnTudo.hidden = true;
     painel.hidden = true;
@@ -359,15 +299,15 @@ export async function montarChecklist({
     modoEl.hidden = true;
     const sn = (id, rotulo) => {
       const val = insp[id];
-      return `<p>${rotulo}</p><div class="sn" data-extra="${id}">
+      return `<div class="linha-sn"><p>${rotulo}</p><div class="sn" data-extra="${id}">
         <button type="button" data-v="1" class="${val === true ? 'marcado' : ''}" ${soLeitura ? 'disabled' : ''}>Sim</button>
         <button type="button" data-v="0" class="${val === false ? 'marcado' : ''}" ${soLeitura ? 'disabled' : ''}>Não</button>
-      </div>`;
+      </div></div>`;
     };
     extra.innerHTML = `
       ${sn('abastecido', 'Abastecido?')}
       ${sn('lavado', 'Lavado?')}
-      <p>Ferramentas</p>
+      <h2>Ferramentas no caminhão</h2>
       ${['vassouras', 'pas', 'enxadas', 'garfos'].map((k) => {
         const rot = { vassouras: 'Vassouras', pas: 'Pás', enxadas: 'Enxadas', garfos: 'Garfos' }[k];
         const val = insp[k] === '' || insp[k] == null ? '—' : insp[k];
@@ -399,7 +339,7 @@ export async function montarChecklist({
 
   function desenharFim() {
     fase = 'fim';
-    titulo.textContent = 'Checklist';
+    titulo.textContent = 'Inspeção pronta';
     pecasEl.innerHTML = '';
     extra.hidden = true;
     btnTudo.hidden = true;
@@ -419,20 +359,20 @@ export async function montarChecklist({
     raiz.querySelector('#vista-caminhao').hidden = false;
     modoEl.hidden = false;
     const parada = paradas[indice];
-    titulo.textContent = `${indice + 1}/5 · ${parada.titulo}`;
+    titulo.innerHTML = `${parada.titulo}<span class="parada-n">${indice + 1} de ${paradas.length}</span>`;
     const estados = estadosAtuais();
     pecasEl.innerHTML = parada.pecas.map((p) => {
       const est = estados[p.id];
       const marca = est === 'ok' ? 'certo' : est === 'defeito' ? 'defeito' : est === 'pendente' ? 'pendente' : '';
-      const lado = p.duplo && insp.pneu_lado?.[p.id] ? ` · de ${insp.pneu_lado[p.id]}` : '';
-      return `<button type="button" class="peca-btn ${marca}" data-peca="${p.id}" ${soLeitura ? 'disabled' : ''}>${p.icone} ${p.rotulo}${lado}</button>`;
+      const lado = p.duplo && insp.pneu_lado?.[p.id] ? `, de ${insp.pneu_lado[p.id]}` : '';
+      return `<button type="button" class="peca-btn ${marca}" data-peca="${p.id}" ${soLeitura ? 'disabled' : ''}>${icone(p.icone)}<span>${p.rotulo}${lado}</span></button>`;
     }).join('');
     pecasEl.querySelectorAll('[data-peca]').forEach((btn) => {
       btn.onclick = () => tocarPeca(btn.dataset.peca);
     });
     const temDefeito = paradaTemDefeito(insp, parada, null);
     btnTudo.hidden = Boolean(soLeitura);
-    btnTudo.textContent = temDefeito ? '✓ O resto está certo' : '✓ Tudo certo aqui';
+    btnTudo.textContent = temDefeito ? 'O resto está certo' : 'Tudo certo aqui';
     pintarVista(parada.id, parada.pecas.map((p) => p.id));
     avisarFase();
   }
@@ -441,12 +381,11 @@ export async function montarChecklist({
     const reg = insp.defeitos[peca.id] || { obs: '', foto: '' };
     insp.defeitos[peca.id] = reg;
     painel.hidden = false;
-    const lado = peca.duplo && insp.pneu_lado[peca.id] ? ` · de ${insp.pneu_lado[peca.id]}` : '';
+    const lado = peca.duplo && insp.pneu_lado[peca.id] ? `, de ${insp.pneu_lado[peca.id]}` : '';
     painel.innerHTML = `
-      <p class="painel-titulo">${peca.icone} ${peca.rotulo}${lado}${tipoPneu ? ` · ${tipoPneu}` : ''}</p>
-      <label>Observação<input id="obs-peca" value="${String(reg.obs || '').replace(/"/g, '&quot;')}"></label>
-      <label>Foto desta peça<input id="foto-peca" type="file" accept="image/*" capture="environment"></label>
-      ${reg.foto ? '<p class="aviso">Foto desta peça guardada.</p>' : ''}
+      <p class="painel-titulo">${icone(peca.icone)} ${peca.rotulo}${lado}${tipoPneu ? `, ${tipoPneu}` : ''}</p>
+      <label>O que aconteceu?<input id="obs-peca" value="${String(reg.obs || '').replace(/"/g, '&quot;')}"></label>
+      <label class="btn-foto">${icone('camera')}<span id="foto-peca-texto">${reg.foto ? 'Foto guardada. Tirar outra' : 'Tirar foto da peça'}</span><input id="foto-peca" type="file" accept="image/*" capture="environment"></label>
       <div class="painel-acoes">
         <button type="button" id="ok-defeito">Guardar</button>
         <button type="button" class="secundario" id="desfazer-defeito">Desfazer</button>
@@ -462,6 +401,8 @@ export async function montarChecklist({
       const file = ev.target.files?.[0];
       if (!file || !lerArquivo) return;
       reg.foto = await lerArquivo(file);
+      const txt = painel.querySelector('#foto-peca-texto');
+      if (txt) txt.textContent = 'Foto guardada. Tirar outra';
       sincronizarCampos(insp, tipo);
       onMudou?.();
     };
@@ -484,7 +425,7 @@ export async function montarChecklist({
   function escolherLado(peca, tipoPneu) {
     painel.hidden = false;
     painel.innerHTML = `
-      <p class="painel-titulo">${peca.rotulo} · ${tipoPneu}</p>
+      <p class="painel-titulo">${peca.rotulo}, ${tipoPneu}</p>
       <p>De dentro ou de fora?</p>
       <div class="painel-acoes">
         <button type="button" id="lado-fora">De fora</button>
@@ -526,8 +467,8 @@ export async function montarChecklist({
     if (peca.pneu) {
       painel.hidden = false;
       painel.innerHTML = `
-        <p class="painel-titulo">${peca.icone} ${peca.rotulo}</p>
-        <button type="button" id="pneu-ok" style="width:100%;margin-bottom:.4rem">✓ Pneu certo</button>
+        <p class="painel-titulo">${icone(peca.icone)} ${peca.rotulo}</p>
+        <button type="button" id="pneu-ok">Pneu certo</button>
         <div class="painel-acoes">
           <button type="button" class="perigo" id="pneu-careca">Careca</button>
           <button type="button" class="perigo" id="pneu-avariado">Avariado</button>
@@ -579,10 +520,10 @@ export async function montarChecklist({
       vista = mod.criarVista3d(canvas, {
         tipo,
         onPeca: (nome) => tocarPeca(nome),
-        onLento: () => cair2d('Desenho 2D: o 3D ficou lento.'),
+        onLento: () => cair2d(''),
       });
       modo = '3d';
-      modoEl.textContent = tipo === 'truck' ? 'Truck 3D · gire com o dedo' : 'Toco 3D · gire com o dedo';
+      modoEl.textContent = tipo === 'truck' ? 'Truck. Gire com o dedo' : 'Toco. Gire com o dedo';
       return true;
     } catch {
       return false;
@@ -597,7 +538,7 @@ export async function montarChecklist({
     }
     canvas.hidden = true;
     vista2d.hidden = false;
-    modoEl.textContent = msg || (tipo === 'truck' ? 'Desenho 2D · truck' : 'Desenho 2D · toco');
+    modoEl.textContent = msg || '';
     if (fase === 'fim') desenharFim();
     else if (fase === 'perguntas') desenharPerguntas();
     else desenharParada();
@@ -610,7 +551,7 @@ export async function montarChecklist({
   }
 
   const ok3d = await tentar3d();
-  if (!ok3d) cair2d(forcar2d() ? (tipo === 'truck' ? 'Desenho 2D · truck' : 'Desenho 2D · toco') : 'Desenho 2D: este aparelho não usa 3D.');
+  if (!ok3d) cair2d('');
   else desenharInicio();
 
   return {

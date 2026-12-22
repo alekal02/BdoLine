@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+env/.env
+frontend/.env
+node_modules/
+dist/
+build/
+.venv/
+__pycache__/
+uploads/
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+*.log

@@ -1,0 +1,32 @@
+{
+  "name": "bdoline-api",
+  "version": "1.0.0",
+  "description": "API local do BDO digital — Consórcio Aparecida Limpa",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test:caso": "node scripts/test-caso.mjs",
+    "test:correcoes": "node scripts/test-correcoes.mjs",
+    "test:final": "node scripts/test-fase1-final.mjs",
+    "test:funcionarios": "node scripts/test-funcionarios.mjs",
+    "test:fase2": "node scripts/test-fase2.mjs",
+    "test:fase2-vivo": "node scripts/test-fase2-vivo.mjs",
+    "test:secao14": "node scripts/test-secao14.mjs",
+    "replay:rastreio": "node scripts/replay-rastreio.mjs",
+    "seed:teste": "node scripts/seed-teste.mjs",
+    "seed:limpar": "node scripts/seed-limpar.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

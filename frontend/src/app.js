@@ -1,0 +1,1447 @@
+import {
+  kvGet, kvSet, salvarBdoLocal, listarBdosLocais, lerBdoLocal, listarFila, tirarDaFila, novoId, online,
+} from './offline.js';
+import { normalizarVirada } from './virada.js';
+import { marcarDono, pertenceAoMotorista } from './isolamento.js';
+import { falhaDeRede } from './envio.js';
+import { filtrarPorNome, filtrarTrafego } from './busca.js';
+import { perguntasMotorista, mesmoHorario } from './verificacao.js';
+import { htmlChecklist, montarChecklist, inspecaoTemDefeitoCampos } from './checklist.js';
+
+const app = document.querySelector('#app');
+let token = localStorage.getItem('bdoline_token') || '';
+let usuario = JSON.parse(localStorage.getItem('bdoline_usuario') || 'null');
+let tela = 'login';
+let bdo = null;
+let passo = 0;
+let cache = { ativos: [], colaboradores: [], bdos: [], rotas: [] };
+let bdoNaTela = false;
+let fluxoTimer = null;
+let ultimaAnalise = null;
+let buscaEquipe = { coletor: '', fiscal: '' };
+let buscaTrafego = '';
+let soMotoristasTrafego = true;
+let fotosPendentes = Promise.resolve();
+let retryEnvio = null;
+let checklistCtl = null;
+
+function raizApi() {
+  let base = String(import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(base) && /\/api$/i.test(base)) base = base.slice(0, -4);
+  return base;
+}
+const API_ROOT = raizApi();
+
+function campo(motorista, rastreio = null) {
+  return {
+    rastreio: rastreio ?? null,
+    motorista: motorista ?? '',
+    origem: 'motorista',
+    registrado_em: agoraLocal(),
+  };
+}
+
+function agoraLocal() {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const p = Object.fromEntries(partes.map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
+}
+
+function hojeBrt() {
+  return agoraLocal().slice(0, 10);
+}
+
+function esc(valor) {
+  return String(valor ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function numMilhar(v) {
+  if (v === null || v === undefined || v === '') return null;
+  let s = String(v).trim();
+  if (!s) return null;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else s = s.replace(/\./g, '');
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function numDecimal(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(String(v).trim().replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
+function guardarSessao() {
+  localStorage.setItem('bdoline_token', token);
+  localStorage.setItem('bdoline_usuario', JSON.stringify(usuario));
+}
+
+function rotuloStatus(status) {
+  if (status === 'enviado') return 'enviado';
+  if (status === 'aguardando') return 'aguardando envio';
+  return 'rascunho';
+}
+
+function v(c) {
+  if (c && typeof c === 'object' && 'motorista' in c) return c.motorista ?? '';
+  return c ?? '';
+}
+
+async function api(caminho, opcoes = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_ROOT}${caminho}`, {
+      ...opcoes,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(opcoes.headers || {}),
+      },
+      body: opcoes.body ? JSON.stringify(opcoes.body) : undefined,
+    });
+  } catch {
+    const err = new Error('sem internet');
+    err.offline = true;
+    throw err;
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    if (token && !String(caminho).startsWith('/api/auth/')) sair(true);
+    const err = new Error(data.erro || 'Faça login.');
+    err.status = 401;
+    throw err;
+  }
+  if (!res.ok) {
+    const err = new Error(data.erro || 'Falha na API.');
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function urlFoto(caminho) {
+  if (!caminho) return '';
+  if (String(caminho).startsWith('data:')) return caminho;
+  try {
+    const res = await fetch(`${API_ROOT}${caminho}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) return '';
+    return URL.createObjectURL(await res.blob());
+  } catch {
+    return '';
+  }
+}
+
+async function hidratarFotos() {
+  for (const img of app.querySelectorAll('img[data-foto]')) {
+    const src = await urlFoto(img.dataset.foto);
+    if (src) img.src = src;
+  }
+}
+
+function html(s) {
+  app.innerHTML = s;
+}
+
+function barra(titulo) {
+  const off = online() ? '' : '<div class="offline">Sem internet — salvando no aparelho</div>';
+  return `${off}<header><strong>${titulo}</strong><div class="dir"><button type="button" id="sair">Sair</button></div></header>`;
+}
+
+function ligarSair() {
+  app.querySelector('#sair')?.addEventListener('click', () => sair(true));
+}
+
+function sair(irLogin = true) {
+  token = '';
+  usuario = null;
+  localStorage.removeItem('bdoline_token');
+  localStorage.removeItem('bdoline_usuario');
+  if (irLogin) desenharLogin();
+}
+
+function agendarRetry() {
+  if (retryEnvio) return;
+  retryEnvio = setTimeout(async () => {
+    retryEnvio = null;
+    await sincronizarFila();
+  }, 15000);
+}
+
+async function sincronizarFila() {
+  if (!online() || !token || usuario?.papel !== 'motorista') return;
+  const fila = await listarFila(usuario);
+  if (!fila.length) return;
+  try {
+    const resp = await api('/api/bdos/sincronizar', {
+      method: 'POST',
+      body: { itens: fila.map((f) => ({ id: f.bdo.id, payload: f.bdo.payload, status: f.bdo.status, enviar: f.bdo.status === 'aguardando' || f.bdo.enviar === true })) },
+    });
+    let aindaAguardando = false;
+    for (const item of resp.itens || []) {
+      const local = fila.find((f) => f.id === item.id)?.bdo;
+      if (item.ok) {
+        if (local) {
+          if (bdoNaTela && bdo?.id === item.id) {
+            bdo.status = item.bdo?.status || bdo.status;
+            bdo.erro_envio = '';
+            bdo.enviar = false;
+            await salvarBdoLocal(bdo, usuario);
+          } else {
+            local.status = item.bdo?.status || local.status;
+            local.erro_envio = '';
+            local.enviar = false;
+            await salvarBdoLocal(local, usuario);
+          }
+        }
+        await tirarDaFila(item.id);
+      } else if (local) {
+        if (bdoNaTela && bdo?.id === item.id) {
+          bdo.status = 'rascunho';
+          bdo.enviar = false;
+          bdo.erro_envio = item.erro || 'Envio recusado.';
+          await salvarBdoLocal(bdo, usuario);
+        } else {
+          local.status = 'rascunho';
+          local.enviar = false;
+          local.erro_envio = item.erro || 'Envio recusado.';
+          await salvarBdoLocal(local, usuario);
+        }
+        await tirarDaFila(item.id);
+      }
+    }
+    const resto = await listarFila(usuario);
+    aindaAguardando = resto.some((f) => f.bdo?.status === 'aguardando' || f.bdo?.enviar);
+    if (aindaAguardando) agendarRetry();
+  } catch (e) {
+    if (falhaDeRede(e)) agendarRetry();
+  }
+}
+
+async function carregarBase() {
+  try {
+    cache.ativos = await api('/api/ativos');
+    await kvSet('ativos', cache.ativos);
+  } catch {
+    cache.ativos = (await kvGet('ativos')) || [];
+  }
+  try {
+    cache.colaboradores = await api('/api/colaboradores');
+    await kvSet('colaboradores', cache.colaboradores);
+  } catch {
+    cache.colaboradores = (await kvGet('colaboradores')) || [];
+  }
+  try {
+    cache.rotas = await api('/api/rotas-mapa');
+    await kvSet('rotas', cache.rotas);
+  } catch {
+    cache.rotas = (await kvGet('rotas')) || [];
+  }
+}
+
+function desenharLogin() {
+  tela = 'login';
+  document.body.classList.remove('motorista');
+  html(`
+    <div class="login"><div class="card">
+      <h1>BDOLine</h1>
+      <p class="aviso">BDO digital · Aparecida de Goiânia</p>
+      <div class="sn" style="margin-bottom:.8rem">
+        <button type="button" id="aba-mot" class="marcado">Motorista</button>
+        <button type="button" id="aba-tra">Tráfego</button>
+      </div>
+      <div id="form-mot">
+        <label>Matrícula<input id="matricula" inputmode="numeric" autocomplete="username"></label>
+        <label>PIN<input id="pin" type="password" inputmode="numeric" autocomplete="current-password"></label>
+        <button type="button" id="entrar-mot" style="width:100%">Entrar</button>
+        <button type="button" id="primeiro" class="secundario" style="width:100%;margin-top:.5rem">Primeiro acesso</button>
+      </div>
+      <div id="form-tra" hidden>
+        <label>Usuário<input id="login" autocomplete="username"></label>
+        <label>Senha<input id="senha" type="password" autocomplete="current-password"></label>
+        <button type="button" id="entrar-tra" style="width:100%">Entrar</button>
+      </div>
+      <p class="erro" id="erro"></p>
+    </div></div>
+  `);
+  const erro = app.querySelector('#erro');
+  app.querySelector('#aba-mot').onclick = () => {
+    app.querySelector('#form-mot').hidden = false;
+    app.querySelector('#form-tra').hidden = true;
+    app.querySelector('#aba-mot').classList.add('marcado');
+    app.querySelector('#aba-tra').classList.remove('marcado');
+  };
+  app.querySelector('#aba-tra').onclick = () => {
+    app.querySelector('#form-mot').hidden = true;
+    app.querySelector('#form-tra').hidden = false;
+    app.querySelector('#aba-tra').classList.add('marcado');
+    app.querySelector('#aba-mot').classList.remove('marcado');
+  };
+  app.querySelector('#entrar-mot').onclick = async () => {
+    erro.textContent = '';
+    try {
+      const data = await api('/api/auth/motorista', {
+        method: 'POST',
+        body: { matricula: app.querySelector('#matricula').value, pin: app.querySelector('#pin').value },
+      });
+      if (data.precisa_pin) {
+        desenharPrimeiroAcesso(data.matricula, data.nome);
+        return;
+      }
+      token = data.token;
+      usuario = data.usuario;
+      guardarSessao();
+      await iniciarSessao();
+    } catch (e) {
+      erro.textContent = e.message;
+    }
+  };
+  app.querySelector('#primeiro').onclick = () => desenharPrimeiroAcesso(app.querySelector('#matricula').value);
+  app.querySelector('#entrar-tra').onclick = async () => {
+    erro.textContent = '';
+    try {
+      const data = await api('/api/auth/trafego', {
+        method: 'POST',
+        body: { login: app.querySelector('#login').value, senha: app.querySelector('#senha').value },
+      });
+      token = data.token;
+      usuario = data.usuario;
+      guardarSessao();
+      await iniciarSessao();
+    } catch (e) {
+      erro.textContent = e.message;
+    }
+  };
+}
+
+function desenharPrimeiroAcesso(matricula = '', nome = '') {
+  html(`
+    <div class="login"><div class="card">
+      <h1>Criar PIN</h1>
+      <p class="aviso">${nome ? `${nome} · ` : ''}O Tráfego precisa ter liberado o primeiro acesso.</p>
+      <label>Matrícula<input id="matricula" value="${matricula}"></label>
+      <label>Novo PIN<input id="pin" type="password" inputmode="numeric"></label>
+      <button type="button" id="salvar" style="width:100%">Salvar PIN</button>
+      <button type="button" id="voltar" class="secundario" style="width:100%;margin-top:.5rem">Voltar</button>
+      <p class="erro" id="erro"></p>
+    </div></div>
+  `);
+  app.querySelector('#voltar').onclick = desenharLogin;
+  app.querySelector('#salvar').onclick = async () => {
+    try {
+      const data = await api('/api/auth/primeiro-acesso', {
+        method: 'POST',
+        body: { matricula: app.querySelector('#matricula').value, pin: app.querySelector('#pin').value },
+      });
+      token = data.token;
+      usuario = data.usuario;
+      guardarSessao();
+      await iniciarSessao();
+    } catch (e) {
+      app.querySelector('#erro').textContent = e.message;
+    }
+  };
+}
+
+async function iniciarSessao() {
+  await carregarBase();
+  await sincronizarFila();
+  if (usuario?.papel === 'trafego') desenharTrafego();
+  else desenharLista();
+}
+
+async function desenharLista() {
+  tela = 'lista';
+  bdoNaTela = false;
+  document.body.classList.toggle('motorista', usuario?.papel === 'motorista');
+  pararFluxo();
+  let remotos = [];
+  try { remotos = await api('/api/bdos'); } catch { remotos = []; }
+  const locais = await listarBdosLocais(usuario);
+  const mapa = new Map();
+  for (const item of remotos) {
+    if (pertenceAoMotorista(item, usuario) || usuario?.papel === 'trafego') mapa.set(item.id, item);
+  }
+  for (const item of locais) {
+    if (bdoNaTela && bdo?.id === item.id) continue;
+    mapa.set(item.id, { ...mapa.get(item.id), ...item });
+  }
+  cache.bdos = [...mapa.values()];
+  html(`
+    ${barra('Meus BDOs')}
+    <main>
+      <p class="aviso">${usuario?.nome || ''} · ${usuario?.matricula || ''}</p>
+      <button type="button" id="novo" style="width:100%;margin-bottom:.8rem">Novo BDO</button>
+      <div class="lista">
+        ${cache.bdos.map((item) => `
+          <button type="button" class="item" data-id="${item.id}">
+            <span>${esc(item.payload?.data || item.data || '')} · ${esc(item.payload?.roteiro || item.roteiro || 'sem roteiro')}<br>
+            <small>${esc(item.payload?.ativo || item.ativo || '')} ${esc(item.payload?.placa || item.placa || '')} · ${rotuloStatus(item.status)}</small></span>
+            <span class="pill">${rotuloStatus(item.status)}</span>
+          </button>
+        `).join('') || '<p class="aviso">Nenhum BDO ainda.</p>'}
+      </div>
+    </main>
+  `);
+  ligarSair();
+  app.querySelector('#novo').onclick = () => abrirBdo(null);
+  app.querySelectorAll('[data-id]').forEach((btn) => {
+    btn.onclick = () => abrirBdo(btn.dataset.id);
+  });
+}
+
+function bdoVazio() {
+  return {
+    id: novoId(),
+    status: 'rascunho',
+    motorista_matricula: usuario?.matricula || '',
+    motorista_id: usuario?.colaborador_id || null,
+    payload: {
+      ativo: '',
+      placa: '',
+      roteiro: '',
+      rota_mapa: '',
+      data: hojeBrt(),
+      turno: '',
+      motorista_id: usuario?.colaborador_id,
+      motorista_matricula: usuario?.matricula || '',
+      motorista_nome: usuario?.nome,
+      coletores: [],
+      fiscal_id: '',
+      troca_equipe: { quem_entrou: '', no_lugar_de: '', horario: '', km: '' },
+      inspecao_saida: inspecaoVazia(),
+      saida: { hora: campo(''), km: campo(''), horimetro: campo('') },
+      viagens: [viagemVazia()],
+      almoco: { inicio: campo(''), termino: campo('') },
+      chegada: { hora: campo(''), km: campo(''), horimetro: campo('') },
+      inspecao_chegada: inspecaoVazia(),
+      mecanico: { direcao: null, freios: null, hidraulico: null, outro: null, descricao: '' },
+      concluido: null,
+      justificativa: '',
+      assinatura_motorista: '',
+    },
+  };
+}
+
+function inspecaoVazia() {
+  return {
+    vassouras: '', pas: '', enxadas: '', garfos: '',
+    cabine_limpa: null, cabine_danificada: null, cabine_obs: '',
+    lanternas: null, auxiliares: null, setas: null, stop: null,
+    agua: null, oleo: null, extintor: null, triangulo: null, radio: null, chorume: null,
+    velocimetro: null,
+    pneu_careca: null, pneu_avariado: null, pneu_posicao: '',
+    abastecido: null, lavado: null,
+    foto_data: '', obs_defeito: '',
+    pecas: {}, pneus: {}, paradas: {},
+  };
+}
+
+function viagemVazia(rotaMapa = '') {
+  return {
+    rota_mapa: rotaMapa || '',
+    apoio_placa: '',
+    destino: '',
+    setor: { chegada_hora: campo(''), chegada_km: campo(''), saida_hora: campo(''), saida_km: campo('') },
+    aterro: { chegada_hora: campo(''), chegada_km: campo(''), saida_hora: campo(''), saida_km: campo('') },
+    ticket: {
+      numero: '', placa: '', motorista: '', operador: '', produto: 'RSD', rota: '',
+      fornecedor: '', cliente: '', tipo_carga: '', peso_entrada: '', peso_saida: '', peso_liquido: '',
+      entrada_em: '', saida_em: '', foto_data: '', foto: '',
+    },
+  };
+}
+
+async function abrirBdo(id) {
+  if (!id) bdo = bdoVazio();
+  else {
+    const local = await lerBdoLocal(id, usuario);
+    let remoto = null;
+    try { remoto = await api(`/api/bdos/${id}`); } catch { remoto = null; }
+    if (remoto && !pertenceAoMotorista(remoto, usuario) && usuario?.papel !== 'trafego') remoto = null;
+    if (bdoNaTela && bdo?.id === id) {
+      /* BDO aberto: a sincronização não sobrescreve o que está na tela. */
+    } else {
+      bdo = local || remoto;
+    }
+    if (!bdo) return desenharLista();
+    if (!pertenceAoMotorista(bdo, usuario) && usuario?.papel !== 'trafego') return desenharLista();
+    if (!bdo.payload) bdo.payload = remoto?.payload || {};
+    marcarDono(bdo, usuario);
+  }
+  passo = 0;
+  desenharPasso();
+}
+
+const PASSOS = [
+  'cabecalho', 'equipe', 'insp-saida', 'saida', 'viagem', 'almoco', 'chegada', 'insp-chegada', 'mecanico', 'conclusao', 'assinatura', 'resumo',
+];
+
+function pararFluxo() {
+  if (fluxoTimer) clearInterval(fluxoTimer);
+  fluxoTimer = null;
+}
+
+function horaTxt(iso) {
+  return iso ? String(iso).slice(11, 16) : 'sem dado';
+}
+
+function correcaoManual(campo) {
+  return Boolean(campo && campo.origem === 'motorista' && campo.motorista != null && campo.motorista !== '');
+}
+
+function aplicarAnaliseNoBdo(analise) {
+  if (!bdo?.payload || !analise || analise.sem_pulso) return;
+  const aplicar = (campo, sugestao) => {
+    if (!campo || typeof campo !== 'object') return;
+    if (sugestao?.valor != null && sugestao.valor !== '' && sugestao.origem !== 'sem_dado') {
+      campo.rastreio = sugestao.valor;
+      campo.aproximado = Boolean(sugestao.aproximado || sugestao.origem === 'aproximado');
+      if (!correcaoManual(campo)) {
+        campo.motorista = sugestao.valor;
+        campo.origem = sugestao.origem;
+      }
+    }
+  };
+  aplicar(bdo.payload.saida.hora, analise.saida_base);
+  if (!analise.saida_base?.valor) return;
+  aplicar(bdo.payload.chegada.hora, analise.retorno_base);
+  if (analise.km_rodado?.valor != null) bdo.payload.km_rodado_rastreio = analise.km_rodado.valor;
+  const painel = Number(String(bdo.payload.saida.km?.motorista || '').replace(/\./g, ''));
+  const odoSaida = analise.km_saida_rastreador?.valor;
+  if (Number.isFinite(painel) && analise.km_rodado?.valor != null) {
+    aplicar(bdo.payload.chegada.km, { valor: painel + Number(analise.km_rodado.valor), origem: 'calculado' });
+  }
+  (bdo.payload.viagens || []).forEach((viagem, i) => {
+    const vg = analise.viagens?.[i];
+    const setor = vg?.setor || analise.visitas_setor?.[i];
+    const aterro = vg?.aterro || analise.visitas_aterro?.[i];
+    if (setor) {
+      aplicar(viagem.setor.chegada_hora, setor.entrada);
+      aplicar(viagem.setor.saida_hora, setor.saida);
+    }
+    if (aterro) {
+      aplicar(viagem.aterro.chegada_hora, aterro.entrada);
+      aplicar(viagem.aterro.saida_hora, aterro.saida);
+    }
+    if (Number.isFinite(painel) && odoSaida != null && analise._odos) {
+      const pares = [
+        [viagem.setor, 'chegada_km', setor?.entrada?.valor],
+        [viagem.setor, 'saida_km', setor?.saida?.valor],
+        [viagem.aterro, 'chegada_km', aterro?.entrada?.valor],
+        [viagem.aterro, 'saida_km', aterro?.saida?.valor],
+      ];
+      for (const [grupo, chave, instante] of pares) {
+        if (!grupo || !instante) continue;
+        const odo = analise._odos[instante];
+        if (odo == null) continue;
+        aplicar(grupo[chave], { valor: Math.round(painel + (odo - odoSaida)), origem: 'calculado' });
+      }
+    }
+  });
+}
+
+function trazerCamposRastreio(remoto) {
+  if (!remoto || !bdo?.payload) return;
+  const copiar = (local, fonte) => {
+    if (!local || typeof local !== 'object' || !fonte || typeof fonte !== 'object') return;
+    if (fonte.rastreio != null) local.rastreio = fonte.rastreio;
+    if (fonte.aproximado) local.aproximado = true;
+    if (!correcaoManual(local) && fonte.motorista != null && fonte.motorista !== ''
+      && (fonte.origem === 'rastreio' || fonte.origem === 'calculado' || fonte.origem === 'aproximado')) {
+      local.motorista = fonte.motorista;
+      local.origem = fonte.origem;
+    }
+  };
+  copiar(bdo.payload.saida?.hora, remoto.saida?.hora);
+  copiar(bdo.payload.chegada?.hora, remoto.chegada?.hora);
+  copiar(bdo.payload.chegada?.km, remoto.chegada?.km);
+  if (remoto.km_rodado_rastreio != null) bdo.payload.km_rodado_rastreio = remoto.km_rodado_rastreio;
+  (bdo.payload.viagens || []).forEach((viagem, i) => {
+    const remota = remoto.viagens?.[i];
+    if (!remota) return;
+    copiar(viagem.setor?.chegada_hora, remota.setor?.chegada_hora);
+    copiar(viagem.setor?.saida_hora, remota.setor?.saida_hora);
+    copiar(viagem.setor?.chegada_km, remota.setor?.chegada_km);
+    copiar(viagem.setor?.saida_km, remota.setor?.saida_km);
+    copiar(viagem.aterro?.chegada_hora, remota.aterro?.chegada_hora);
+    copiar(viagem.aterro?.saida_hora, remota.aterro?.saida_hora);
+    copiar(viagem.aterro?.chegada_km, remota.aterro?.chegada_km);
+    copiar(viagem.aterro?.saida_km, remota.aterro?.saida_km);
+  });
+}
+
+async function consultarRastreio() {
+  if (!bdo?.payload?.placa || !bdo?.payload?.data) return null;
+  try {
+    const nome = PASSOS[passo];
+    try { if (nome) coletar(nome); } catch { /* tela sem campos */ }
+    let data;
+    try {
+      data = await api(`/api/rastreio/estado/${bdo.id}`);
+      trazerCamposRastreio(data.payload);
+    } catch {
+      const viagemAtual = bdo.payload.viagens?.[bdo.payload.viagens.length - 1];
+      const q = new URLSearchParams({
+        placa: bdo.payload.placa,
+        data: bdo.payload.data,
+        rota_mapa: viagemAtual?.rota_mapa || bdo.payload.rota_mapa || '',
+        turno: bdo.payload.turno || '',
+      });
+      data = await api(`/api/rastreio/jornada?${q}`);
+    }
+    ultimaAnalise = data.analise || null;
+    if (data.sem_dado) ultimaAnalise = { ...(ultimaAnalise || {}), sem_pulso: true };
+    aplicarAnaliseNoBdo(ultimaAnalise);
+    if (bdoNaTela) await persistir();
+    const aviso = data.aviso_rota || null;
+    bdo.aviso_rota = aviso || '';
+    return data;
+  } catch {
+    ultimaAnalise = { sem_pulso: true };
+    return { sem_dado: true };
+  }
+}
+
+function avisarTicket() {
+  try { navigator.vibrate?.([200, 80, 200]); } catch { /* sem vibração */ }
+  try {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    osc.connect(ctx.destination);
+    osc.start();
+    setTimeout(() => { osc.stop(); ctx.close(); }, 400);
+  } catch { /* sem áudio */ }
+}
+
+async function cicloFluxo() {
+  if (!bdoNaTela || !bdo || bdo.status === 'enviado') return;
+  const data = await consultarRastreio();
+  const analise = data?.analise;
+  if (!analise || analise.sem_pulso) return;
+  const viagens = bdo.payload.viagens || [];
+  const atual = viagens[viagens.length - 1];
+  if (analise.no_aterro && atual && !atual.ticket?.numero) {
+    if (PASSOS[passo] !== 'viagem') {
+      passo = PASSOS.indexOf('viagem');
+      avisarTicket();
+      desenharPasso();
+      return;
+    }
+  }
+  if (!analise.no_aterro && atual?.aterro?.saida_hora?.rastreio && !atual.ticket?.numero) {
+    avisarTicket();
+    if (PASSOS[passo] !== 'viagem') {
+      passo = PASSOS.indexOf('viagem');
+      desenharPasso();
+      return;
+    }
+  }
+  if (!analise.no_aterro && atual?.aterro?.saida_hora?.rastreio && !atual.destino) {
+    desenharDestino();
+    return;
+  }
+  if (analise.na_base && analise.retorno_base?.valor && PASSOS[passo] === 'viagem') {
+    passo = PASSOS.indexOf('chegada');
+    desenharPasso();
+  }
+}
+
+function iniciarFluxo() {
+  pararFluxo();
+  cicloFluxo();
+  fluxoTimer = setInterval(cicloFluxo, 20000);
+}
+
+function opcoesRota(atual) {
+  return `<option value="">Escolha a rota</option>${(cache.rotas || []).map((r) => `<option value="${esc(r.codigo)}" ${atual === r.codigo ? 'selected' : ''}>${esc(r.codigo)} · ${esc(r.nome || '')}</option>`).join('')}`;
+}
+
+function desenharDestino() {
+  tela = 'destino';
+  html(`
+    ${barra('Destino')}
+    <main>
+      <div class="card">
+        <p>Saída do aterro. Para onde agora?</p>
+        <button type="button" id="dest-rota" style="width:100%;margin-bottom:.6rem">Outra rota</button>
+        <button type="button" id="dest-apoio" style="width:100%;margin-bottom:.6rem">Apoio em rota</button>
+        <button type="button" id="dest-base" style="width:100%">Base</button>
+        <div id="dest-extra"></div>
+        <p class="erro" id="erro"></p>
+      </div>
+    </main>
+  `);
+  ligarSair();
+  const viagem = bdo.payload.viagens[bdo.payload.viagens.length - 1];
+  const extra = app.querySelector('#dest-extra');
+  const erro = app.querySelector('#erro');
+  app.querySelector('#dest-base').onclick = () => escolherDestino('base');
+  app.querySelector('#dest-rota').onclick = () => {
+    extra.innerHTML = `
+      <label>Rota da próxima viagem<select id="prox-rota">${opcoesRota('')}</select></label>
+      <button type="button" id="conf-rota" style="width:100%;margin-top:.6rem">Seguir</button>
+    `;
+    app.querySelector('#conf-rota').onclick = () => {
+      const rota = app.querySelector('#prox-rota').value;
+      if (!rota) { erro.textContent = 'Escolha a rota da próxima viagem.'; return; }
+      escolherDestino('outra_rota', { rota_mapa: rota });
+    };
+  };
+  app.querySelector('#dest-apoio').onclick = async () => {
+    let lista = [];
+    try { lista = await api('/api/rastreio/em-rota'); } catch { lista = []; }
+    extra.innerHTML = lista.length
+      ? `<p>Escolha a rota e a placa apoiada.</p>${lista.map((c, i) => `
+          <button type="button" class="secundario dest-apoio-item" data-i="${i}" style="width:100%;margin-bottom:.4rem">${esc(c.rota)} · ${esc(c.placa)}</button>
+        `).join('')}`
+      : '<p class="aviso">sem dado</p>';
+    extra.querySelectorAll('.dest-apoio-item').forEach((btn) => {
+      btn.onclick = () => {
+        const item = lista[Number(btn.dataset.i)];
+        if (!item?.rota || !item?.placa) { erro.textContent = 'Escolha a rota e a placa.'; return; }
+        escolherDestino('apoio', { rota_mapa: item.rota, apoio_placa: item.placa });
+      };
+    });
+  };
+  async function escolherDestino(tipo, extraDados = {}) {
+    viagem.destino = tipo;
+    if (tipo === 'base') {
+      passo = PASSOS.indexOf('chegada');
+      desenharPasso();
+      return;
+    }
+    if ((bdo.payload.viagens || []).length < 6) {
+      const nova = viagemVazia(extraDados.rota_mapa || '');
+      nova.apoio_placa = extraDados.apoio_placa || '';
+      bdo.payload.viagens.push(nova);
+    }
+    passo = PASSOS.indexOf('viagem');
+    desenharPasso();
+  }
+}
+
+function linhaTempo() {
+  const marcas = [
+    ['cabecalho', 'Início'], ['insp-saida', 'Checklist'], ['saida', 'Saída'],
+    ['viagem', 'Viagem'], ['chegada', 'Base'], ['insp-chegada', 'Chegada'], ['assinatura', 'Fim'],
+  ];
+  const atual = PASSOS[passo];
+  return `<ol class="linha-tempo">${marcas.map(([id, rot]) => {
+    const i = PASSOS.indexOf(id);
+    const cls = i < passo ? 'feito' : (id === atual || (i <= passo && PASSOS[passo] !== id && i === Math.max(...marcas.map(([m]) => PASSOS.indexOf(m)).filter((n) => n <= passo))) ? 'agora' : '');
+    const agora = PASSOS.indexOf(atual) >= i && (marcas[marcas.findIndex(([m]) => m === id) + 1] ? passo < PASSOS.indexOf(marcas[marcas.findIndex(([m]) => m === id) + 1][0]) : true);
+    return `<li class="${agora ? 'agora' : (passo > i ? 'feito' : '')}">${rot}</li>`;
+  }).join('')}</ol>`;
+}
+
+function desenharPasso() {
+  bdoNaTela = true;
+  tela = 'passo';
+  document.body.classList.toggle('motorista', usuario?.papel !== 'trafego');
+  checklistCtl?.destruir?.();
+  checklistCtl = null;
+  const nome = PASSOS[passo];
+  const soLeitura = bdo.status === 'enviado';
+  const erroEnvio = bdo.erro_envio ? `<p class="erro">${esc(bdo.erro_envio)}</p>` : '';
+  const titulo = {
+    cabecalho: 'Cabeçalho', equipe: 'Equipe', 'insp-saida': 'Inspeção de saída', saida: 'Saída da garagem',
+    viagem: 'Viagens', almoco: 'Almoço', chegada: 'Chegada na garagem', 'insp-chegada': 'Inspeção de chegada',
+    mecanico: 'Problema mecânico', conclusao: 'Conclusão', assinatura: 'Assinatura', resumo: 'Resumo',
+  }[nome];
+  html(`
+    ${barra(titulo)}
+    <main>
+      ${linhaTempo()}
+      <p class="passos">Etapa ${passo + 1} de ${PASSOS.length}${soLeitura ? ' · enviado, só leitura' : ''}</p>
+      <div class="card" id="corpo"></div>
+      ${erroEnvio}
+      <p class="erro" id="erro"></p>
+    </main>
+    <div class="acoes">
+      <button type="button" class="secundario" id="voltar">${passo === 0 ? 'Lista' : 'Voltar'}</button>
+      <button type="button" id="seguir">${passo === PASSOS.length - 1 ? (soLeitura ? 'Fechar' : 'Enviar') : 'Continuar'}</button>
+    </div>
+  `);
+  ligarSair();
+  const corpo = app.querySelector('#corpo');
+  if (nome === 'cabecalho') corpo.innerHTML = telaCabecalho(soLeitura);
+  if (nome === 'equipe') corpo.innerHTML = telaEquipe(soLeitura);
+  if (nome === 'insp-saida' || nome === 'insp-chegada') corpo.innerHTML = htmlChecklist();
+  if (nome === 'saida') corpo.innerHTML = telaSaida(soLeitura);
+  if (nome === 'viagem') corpo.innerHTML = telaViagens(soLeitura);
+  if (nome === 'almoco') corpo.innerHTML = telaAlmoco(soLeitura);
+  if (nome === 'chegada') corpo.innerHTML = telaChegada(soLeitura);
+  if (nome === 'mecanico') corpo.innerHTML = telaMecanico(soLeitura);
+  if (nome === 'conclusao') corpo.innerHTML = telaConclusao(soLeitura);
+  if (nome === 'assinatura') corpo.innerHTML = '<p>Assine com o dedo.</p><canvas class="assina" id="assina"></canvas><button type="button" class="secundario" id="limpar-ass" style="width:100%;margin-top:.5rem">Limpar</button>';
+  if (nome === 'resumo') corpo.innerHTML = telaResumo();
+  ligarCampos(nome, soLeitura);
+  if (nome === 'insp-saida' || nome === 'insp-chegada') {
+    const chave = nome === 'insp-saida' ? 'inspecao_saida' : 'inspecao_chegada';
+    montarChecklist({
+      raiz: corpo,
+      insp: bdo.payload[chave],
+      saida: nome === 'insp-chegada' ? bdo.payload.inspecao_saida : null,
+      soLeitura,
+      lerArquivo,
+      onMudou: () => persistir(),
+    }).then((ctl) => { checklistCtl = ctl; }).catch(() => { checklistCtl = null; });
+  }
+  hidratarFotos();
+  if (ultimaAnalise?.em_movimento && !ultimaAnalise?.no_aterro && !soLeitura) {
+    app.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = true; });
+    app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', '<p class="aviso">Caminhão em movimento. Digitação bloqueada.</p>');
+  }
+  if (bdo.aviso_rota) app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', `<p class="erro">${esc(bdo.aviso_rota)}</p>`);
+  app.querySelector('#voltar').onclick = async () => {
+    try {
+      if (!soLeitura) {
+        try { coletar(nome); } catch { /* Voltar grava o que já foi digitado */ }
+      }
+      await fotosPendentes;
+      await persistir();
+    } catch (e) {
+      app.querySelector('#erro').textContent = e.message;
+      return;
+    }
+    if (passo === 0) desenharLista();
+    else { passo -= 1; desenharPasso(); }
+  };
+  app.querySelector('#seguir').onclick = async () => {
+    try {
+      coletar(nome);
+      await fotosPendentes;
+      if (nome === 'insp-saida' || nome === 'insp-chegada') {
+        const av = checklistCtl?.avancar?.();
+        if (av === 'parada') return;
+        if (av === false) {
+          app.querySelector('#erro').textContent = 'Marque as peças desta parada: Tudo certo aqui ou toque no defeito.';
+          return;
+        }
+      }
+      if ((nome === 'insp-saida' || nome === 'insp-chegada') && avisarDefeito(nome)) return;
+      while (true) {
+        const okPergunta = await perguntarMotorista();
+        if (okPergunta === 'seguir') break;
+        if (!okPergunta) return;
+      }
+      await persistir();
+      if (nome === 'insp-saida') iniciarFluxo();
+      if (passo === PASSOS.length - 1) {
+        if (soLeitura) return desenharLista();
+        await enviarBdo();
+        return;
+      }
+      passo += 1;
+      desenharPasso();
+    } catch (e) {
+      app.querySelector('#erro').textContent = e.message;
+    }
+  };
+}
+
+function telaCabecalho(ro) {
+  const p = bdo.payload;
+  const opcoes = cache.ativos.map((a) => `<option value="${esc(a.placa)}" ${p.placa === a.placa ? 'selected' : ''}>${esc(a.rotulo)}</option>`).join('');
+  return `
+    <label>Ativo fixo<select id="ativo" ${ro ? 'disabled' : ''}><option value="">Escolha</option>${opcoes}</select></label>
+    <label>Placa<input id="placa" value="${p.placa || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Roteiro do ticket<input id="roteiro" value="${p.roteiro || ''}" placeholder="02D16" ${ro ? 'disabled' : ''}></label>
+    <label>Rota do mapa<select id="rota_mapa" ${ro ? 'disabled' : ''}><option value="">Escolha</option>${(cache.rotas || []).map((r) => `<option value="${esc(r.codigo)}" ${p.rota_mapa === r.codigo ? 'selected' : ''}>${esc(r.codigo)} · ${esc(r.nome || '')}</option>`).join('')}</select></label>
+    <label>Data<input id="data" type="date" value="${p.data || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Turno<select id="turno" ${ro ? 'disabled' : ''}>
+      <option value="">Escolha</option>
+      <option value="manha" ${p.turno === 'manha' ? 'selected' : ''}>Manhã</option>
+      <option value="tarde" ${p.turno === 'tarde' ? 'selected' : ''}>Tarde</option>
+      <option value="noite" ${p.turno === 'noite' ? 'selected' : ''}>Noite</option>
+    </select></label>
+    <p class="aviso">Rastreio sugere horários. Km e horímetro só vêm se a API entregar; senão o motorista informa. Código 02D16 e rota do mapa ficam os dois, sem equivalência automática.</p>
+  `;
+}
+
+function opcoesPessoa(papel, atual, termo = '') {
+  const lista = filtrarPorNome(cache.colaboradores, termo, papel);
+  if (!lista.length) return '<option value="">sem dado</option>';
+  return `<option value="">Escolha</option>${lista.map((c) => `<option value="${c.id}" ${String(atual) === String(c.id) ? 'selected' : ''}>${esc(c.nome)} · ${esc(c.cargo || '')}</option>`).join('')}`;
+}
+
+function telaEquipe(ro) {
+  const p = bdo.payload;
+  const cols = p.coletores || [];
+  return `
+    <label>Motorista<input value="${esc(p.motorista_nome || usuario?.nome || '')}" disabled></label>
+    <label>Buscar coletor<input id="busca-coletor" value="${esc(buscaEquipe.coletor)}" ${ro ? 'disabled' : ''}></label>
+    ${[0, 1, 2, 3].map((i) => `<label>Coletor ${i + 1}<select data-col="${i}" ${ro ? 'disabled' : ''}>${opcoesPessoa('coletor', cols[i] || '', buscaEquipe.coletor)}</select></label>`).join('')}
+    <label>Buscar fiscal<input id="busca-fiscal" value="${esc(buscaEquipe.fiscal)}" ${ro ? 'disabled' : ''}></label>
+    <label>Fiscal<select id="fiscal" ${ro ? 'disabled' : ''}>${opcoesPessoa('fiscal', p.fiscal_id, buscaEquipe.fiscal)}</select></label>
+    <p class="aviso">Alteração de equipe</p>
+    <label>Quem entrou<select id="quem_entrou" ${ro ? 'disabled' : ''}>${opcoesPessoa('', p.troca_equipe?.quem_entrou)}</select></label>
+    <label>No lugar de<select id="no_lugar" ${ro ? 'disabled' : ''}>${opcoesPessoa('', p.troca_equipe?.no_lugar_de)}</select></label>
+    <label>Horário<input id="troca_hora" type="time" value="${(p.troca_equipe?.horario || '').slice(11, 16) || p.troca_equipe?.horario || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Km<input id="troca_km" inputmode="numeric" value="${p.troca_equipe?.km || ''}" ${ro ? 'disabled' : ''}></label>
+    ${cache.colaboradores.length ? '' : '<p class="aviso">Lista de colaboradores: sem dado.</p>'}
+  `;
+}
+
+function sn(id, valor, ro) {
+  const sim = valor === true ? 'marcado' : '';
+  const nao = valor === false ? 'marcado' : '';
+  return `<div class="sn" data-sn="${id}"><button type="button" data-v="1" class="${sim}" ${ro ? 'disabled' : ''}>Sim</button><button type="button" data-v="0" class="${nao}" ${ro ? 'disabled' : ''}>Não</button></div>`;
+}
+
+function telaInspecao(chave, ro) {
+  const i = bdo.payload[chave];
+  const itens = [
+    ['lanternas', 'Lanternas e faróis'], ['auxiliares', 'Lanternas auxiliares'], ['setas', 'Setas e pisca-alerta'],
+    ['stop', 'Lanternas stop'], ['agua', 'Água do radiador'], ['oleo', 'Óleo do motor'], ['extintor', 'Extintor'],
+    ['triangulo', 'Triângulo'], ['radio', 'Rádio'], ['chorume', 'Caixa de chorume limpa'],
+  ];
+  return `
+    <label>Vassouras<input data-k="vassouras" inputmode="numeric" value="${i.vassouras}" ${ro ? 'disabled' : ''}></label>
+    <label>Pás<input data-k="pas" inputmode="numeric" value="${i.pas}" ${ro ? 'disabled' : ''}></label>
+    <label>Enxadas<input data-k="enxadas" inputmode="numeric" value="${i.enxadas}" ${ro ? 'disabled' : ''}></label>
+    <label>Garfos<input data-k="garfos" inputmode="numeric" value="${i.garfos}" ${ro ? 'disabled' : ''}></label>
+    <p>Cabine/carroceria limpa?</p>${sn('cabine_limpa', i.cabine_limpa, ro)}
+    <p>Cabine/carroceria danificada?</p>${sn('cabine_danificada', i.cabine_danificada, ro)}
+    <label>Observações<input data-k="cabine_obs" value="${i.cabine_obs || ''}" ${ro ? 'disabled' : ''}></label>
+    ${itens.map(([k, rot]) => `<p>${rot} OK?</p>${sn(k, i[k], ro)}`).join('')}
+    <p>Velocímetro funcionando?</p>${sn('velocimetro', i.velocimetro, ro)}
+    <p>Pneu careca?</p>${sn('pneu_careca', i.pneu_careca, ro)}
+    <p>Pneu avariado?</p>${sn('pneu_avariado', i.pneu_avariado, ro)}
+    <label>Posição do pneu<input data-k="pneu_posicao" value="${i.pneu_posicao || ''}" ${ro ? 'disabled' : ''}></label>
+    <p>Abastecido?</p>${sn('abastecido', i.abastecido, ro)}
+    <p>Lavado?</p>${sn('lavado', i.lavado, ro)}
+    <label>Observação de defeito<input data-k="obs_defeito" value="${i.obs_defeito || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Foto do defeito<input id="foto-def" type="file" accept="image/*" capture="environment" ${ro ? 'disabled' : ''}></label>
+    ${i.foto_data || i.foto ? `<img class="foto" data-foto="${esc(i.foto_data || i.foto)}" alt="defeito">` : ''}
+    <p class="aviso">Nada vem pré-marcado. Defeito avisa o Tráfego e não impede a saída.</p>
+    <p class="erro" id="aviso-defeito" hidden></p>
+  `;
+}
+
+function inspecaoTemDefeito(insp = {}) {
+  return inspecaoTemDefeitoCampos(insp);
+}
+
+function avisarDefeito(nome) {
+  const chave = nome === 'insp-saida' ? 'inspecao_saida' : 'inspecao_chegada';
+  const insp = bdo.payload[chave];
+  if (!inspecaoTemDefeito(insp)) return false;
+  if (insp.foto_data || insp.foto || String(insp.obs_defeito || '').trim()) return false;
+  if (bdo.avisoDefeito === nome) return false;
+  bdo.avisoDefeito = nome;
+  const el = app.querySelector('#aviso-defeito');
+  if (el) {
+    el.hidden = false;
+    el.textContent = 'Defeito sem foto nem observação. O Tráfego será avisado. Toque Continuar de novo para seguir.';
+  }
+  return true;
+}
+
+function telaSaida(ro) {
+  const s = bdo.payload.saida;
+  return `
+    <p class="aviso">Rastreio: ${s.hora?.rastreio ? horaTxt(s.hora.rastreio) : 'sem dado'}${s.hora?.rastreio && v(s.hora) && String(v(s.hora)) !== String(s.hora.rastreio) ? ` · motorista ${horaTxt(v(s.hora))}` : ''}</p>
+    <label>Horário<input id="hora" type="time" value="${String(v(s.hora)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Km<input id="km" inputmode="numeric" value="${v(s.km)}" ${ro ? 'disabled' : ''}></label>
+    <label>Horímetro<input id="horimetro" inputmode="decimal" value="${v(s.horimetro)}" ${ro ? 'disabled' : ''}></label>
+  `;
+}
+
+function telaChegada(ro) {
+  const s = bdo.payload.chegada;
+  return `
+    <p class="aviso">Rastreio: ${s.hora?.rastreio ? horaTxt(s.hora.rastreio) : 'sem dado'}${s.hora?.rastreio && v(s.hora) && String(v(s.hora)) !== String(s.hora.rastreio) ? ` · motorista ${horaTxt(v(s.hora))}` : ''}</p>
+    <p class="aviso">Km ${s.km?.origem === 'calculado' ? 'calculado' : ''}: ${s.km?.rastreio || v(s.km) || 'sem dado'}${bdo.payload.km_rodado_rastreio != null ? ` · rastreador ${bdo.payload.km_rodado_rastreio} km` : ''}</p>
+    <label>Horário<input id="hora" type="time" value="${String(v(s.hora)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Km<input id="km" inputmode="numeric" value="${v(s.km)}" ${ro ? 'disabled' : ''}></label>
+    <label>Horímetro<input id="horimetro" inputmode="decimal" value="${v(s.horimetro)}" ${ro ? 'disabled' : ''}></label>
+  `;
+}
+
+function telaAlmoco(ro) {
+  const a = bdo.payload.almoco;
+  return `
+    <label>Início<input id="inicio" type="time" value="${String(v(a.inicio)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Término<input id="termino" type="time" value="${String(v(a.termino)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+  `;
+}
+
+function telaViagens(ro) {
+  return (bdo.payload.viagens || []).map((viagem, i) => `
+    <h2>Viagem ${i + 1}</h2>
+    <label>Rota da viagem<select data-v="${i}" data-rota="1" ${ro ? 'disabled' : ''}>${opcoesRota(viagem.rota_mapa || (i === 0 ? bdo.payload.rota_mapa : ''))}</select></label>
+    ${viagem.apoio_placa ? `<p class="aviso">Apoio à placa ${esc(viagem.apoio_placa)}</p>` : ''}
+    <p class="aviso">Setor — rastreio: ${viagem.setor.chegada_hora?.rastreio ? horaTxt(viagem.setor.chegada_hora.rastreio) : 'sem dado'} a ${viagem.setor.saida_hora?.rastreio ? horaTxt(viagem.setor.saida_hora.rastreio) : 'sem dado'}</p>
+    <label>Chegada hora<input data-v="${i}" data-c="setor.chegada_hora" type="time" value="${String(v(viagem.setor.chegada_hora)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Chegada km<input data-v="${i}" data-c="setor.chegada_km" inputmode="numeric" value="${v(viagem.setor.chegada_km)}" ${ro ? 'disabled' : ''}></label>
+    <label>Saída hora<input data-v="${i}" data-c="setor.saida_hora" type="time" value="${String(v(viagem.setor.saida_hora)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Saída km<input data-v="${i}" data-c="setor.saida_km" inputmode="numeric" value="${v(viagem.setor.saida_km)}" ${ro ? 'disabled' : ''}></label>
+    <p class="aviso">Aterro — rastreio: ${viagem.aterro.chegada_hora?.rastreio ? horaTxt(viagem.aterro.chegada_hora.rastreio) : 'sem dado'} a ${viagem.aterro.saida_hora?.rastreio ? horaTxt(viagem.aterro.saida_hora.rastreio) : 'sem dado'}</p>
+    <label>Chegada hora<input data-v="${i}" data-c="aterro.chegada_hora" type="time" value="${String(v(viagem.aterro.chegada_hora)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Chegada km<input data-v="${i}" data-c="aterro.chegada_km" inputmode="numeric" value="${v(viagem.aterro.chegada_km)}" ${ro ? 'disabled' : ''}></label>
+    <label>Saída hora<input data-v="${i}" data-c="aterro.saida_hora" type="time" value="${String(v(viagem.aterro.saida_hora)).slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Saída km<input data-v="${i}" data-c="aterro.saida_km" inputmode="numeric" value="${v(viagem.aterro.saida_km)}" ${ro ? 'disabled' : ''}></label>
+    <h2>Ticket</h2>
+    <label>Nº<input data-v="${i}" data-t="numero" value="${viagem.ticket.numero || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Placa<input data-v="${i}" data-t="placa" value="${viagem.ticket.placa || bdo.payload.placa || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Motorista<input data-v="${i}" data-t="motorista" value="${viagem.ticket.motorista || bdo.payload.motorista_nome || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Operador<input data-v="${i}" data-t="operador" value="${viagem.ticket.operador || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Produto<input data-v="${i}" data-t="produto" value="${viagem.ticket.produto || 'RSD'}" ${ro ? 'disabled' : ''}></label>
+    <label>Rota<input data-v="${i}" data-t="rota" value="${viagem.ticket.rota || bdo.payload.roteiro || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Fornecedor<input data-v="${i}" data-t="fornecedor" value="${viagem.ticket.fornecedor || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Cliente<input data-v="${i}" data-t="cliente" value="${viagem.ticket.cliente || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Tipo de carga<input data-v="${i}" data-t="tipo_carga" value="${viagem.ticket.tipo_carga || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Peso entrada<input data-v="${i}" data-t="peso_entrada" inputmode="decimal" value="${viagem.ticket.peso_entrada || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Peso saída<input data-v="${i}" data-t="peso_saida" inputmode="decimal" value="${viagem.ticket.peso_saida || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Peso líquido<input data-v="${i}" data-t="peso_liquido" inputmode="decimal" value="${viagem.ticket.peso_liquido || ''}" ${ro ? 'disabled' : ''}></label>
+    <label>Entrada<input data-v="${i}" data-t="entrada_hora" type="time" value="${String(viagem.ticket.entrada_em || '').slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Saída<input data-v="${i}" data-t="saida_hora" type="time" value="${String(viagem.ticket.saida_em || '').slice(11, 16)}" ${ro ? 'disabled' : ''}></label>
+    <label>Foto do ticket<input data-foto="${i}" type="file" accept="image/*" capture="environment" ${ro ? 'disabled' : ''}></label>
+    ${viagem.ticket.foto_data || viagem.ticket.foto ? `<img class="foto" data-foto="${esc(viagem.ticket.foto_data || viagem.ticket.foto)}" alt="ticket">` : ''}
+  `).join('') + (ro ? '' : '<button type="button" class="secundario" id="mais-viagem" style="width:100%">Outra viagem</button>');
+}
+
+function telaMecanico(ro) {
+  const m = bdo.payload.mecanico;
+  return `
+    <p>Direção</p>${sn('direcao', m.direcao, ro)}
+    <p>Freios</p>${sn('freios', m.freios, ro)}
+    <p>Hidráulico</p>${sn('hidraulico', m.hidraulico, ro)}
+    <p>Outro</p>${sn('outro', m.outro, ro)}
+    <label>Descrição<textarea id="descricao" ${ro ? 'disabled' : ''}>${m.descricao || ''}</textarea></label>
+  `;
+}
+
+function telaConclusao(ro) {
+  return `
+    <p>Serviço concluído?</p>${sn('concluido', bdo.payload.concluido, ro)}
+    <label>Justificativa<textarea id="justificativa" ${ro ? 'disabled' : ''}>${bdo.payload.justificativa || ''}</textarea></label>
+  `;
+}
+
+async function perguntarMotorista() {
+  const outros = (cache.bdos || []).filter((x) => x.payload?.placa === bdo.payload.placa && x.id !== bdo.id);
+  const ultimo = outros[0];
+  const kmUltimo = ultimo ? (v(ultimo.payload?.chegada?.km) || v(ultimo.payload?.saida?.km)) : null;
+  const pesos = [];
+  const tickets = [];
+  for (const item of outros) {
+    for (const vg of item.payload?.viagens || []) {
+      const vazio = numMilhar(vg?.ticket?.peso_saida);
+      if (vazio != null) pesos.push(vazio);
+      if (vg?.ticket?.numero) tickets.push(String(vg.ticket.numero));
+    }
+  }
+  const perguntas = perguntasMotorista(bdo.payload, {
+    km_ultimo_bdo: kmUltimo,
+    pesos_vazios_placa: pesos,
+    tickets_outros: tickets,
+  });
+  bdo.payload.confirmacoes = bdo.payload.confirmacoes || [];
+  const pendente = perguntas.find((p) => !bdo.payload.confirmacoes.includes(p.texto));
+  if (!pendente) return 'seguir';
+  return new Promise((resolve) => {
+    app.querySelector('.pergunta')?.remove();
+    const box = document.createElement('div');
+    box.className = 'card pergunta';
+    box.innerHTML = `<p>${esc(pendente.texto)}</p>
+      <button type="button" id="perg-corrigir" class="secundario" style="width:100%;margin-bottom:.5rem">Corrigir</button>
+      <button type="button" id="perg-certo" style="width:100%">Está certo</button>`;
+    app.querySelector('#corpo')?.prepend(box);
+    box.querySelector('#perg-corrigir').onclick = () => resolve(false);
+    box.querySelector('#perg-certo').onclick = () => {
+      bdo.payload.confirmacoes.push(pendente.texto);
+      resolve(true);
+    };
+  });
+}
+
+function telaResumo() {
+  const p = bdo.payload;
+  const km = numMilhar(v(p.chegada.km)) - numMilhar(v(p.saida.km));
+  const hori = numDecimal(v(p.chegada.horimetro)) - numDecimal(v(p.saida.horimetro));
+  const tons = (p.viagens || []).reduce((s, vg) => s + (numMilhar(vg.ticket?.peso_liquido) || 0) / 1000, 0);
+  const cor = p.verificacao?.cor || '';
+  return `
+    ${cor ? `<p class="cor-bdo ${esc(cor)}">BDO ${esc(cor)}</p>` : ''}
+    <div class="calc">
+      <div>Km total<strong>${Number.isFinite(km) ? km : '—'}</strong></div>
+      <div>Horímetro<strong>${Number.isFinite(hori) ? `${hori} h` : '—'}</strong></div>
+      <div>Viagens<strong>${(p.viagens || []).length}</strong></div>
+      <div>Toneladas<strong>${tons ? tons.toFixed(2).replace('.', ',') : '—'}</strong></div>
+    </div>
+    <p class="aviso">${p.ativo} · ${p.placa} · ${p.roteiro} · ${p.data} · ${p.turno}</p>
+  `;
+}
+
+function ligarCampos(nome, ro) {
+  if (nome === 'equipe' && !ro) {
+    app.querySelector('#busca-coletor')?.addEventListener('input', (ev) => {
+      buscaEquipe.coletor = ev.target.value;
+      desenharPasso();
+    });
+    app.querySelector('#busca-fiscal')?.addEventListener('input', (ev) => {
+      buscaEquipe.fiscal = ev.target.value;
+      desenharPasso();
+    });
+  }
+  if (nome === 'cabecalho' && !ro) {
+    app.querySelector('#ativo').onchange = () => {
+      const a = cache.ativos.find((x) => x.placa === app.querySelector('#ativo').value);
+      if (a) app.querySelector('#placa').value = a.placa;
+    };
+    app.querySelector('#placa').onchange = () => {
+      const a = cache.ativos.find((x) => x.placa === String(app.querySelector('#placa').value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+      if (a) app.querySelector('#ativo').value = a.placa;
+    };
+  }
+  app.querySelectorAll('[data-sn]').forEach((box) => {
+    box.querySelectorAll('button').forEach((btn) => {
+      btn.onclick = () => {
+        box.querySelectorAll('button').forEach((b) => b.classList.remove('marcado'));
+        btn.classList.add('marcado');
+      };
+    });
+  });
+  app.querySelector('#mais-viagem')?.addEventListener('click', () => {
+    coletar('viagem');
+    if ((bdo.payload.viagens || []).length >= 6) return;
+    bdo.payload.viagens.push(viagemVazia());
+    desenharPasso();
+  });
+  app.querySelector('#foto-def')?.addEventListener('change', (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const chave = PASSOS[passo] === 'insp-saida' ? 'inspecao_saida' : 'inspecao_chegada';
+    fotosPendentes = fotosPendentes.then(async () => {
+      bdo.payload[chave].foto_data = await lerArquivo(file);
+    });
+  });
+  app.querySelectorAll('[data-foto]').forEach((inp) => {
+    inp.onchange = () => {
+      const file = inp.files?.[0];
+      if (!file) return;
+      fotosPendentes = fotosPendentes.then(async () => {
+        bdo.payload.viagens[Number(inp.dataset.foto)].ticket.foto_data = await lerArquivo(file);
+      });
+    };
+  });
+  if (nome === 'assinatura') ligarAssinatura(ro);
+}
+
+function lerArquivo(file) {
+  return new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.readAsDataURL(file);
+  });
+}
+
+function ligarAssinatura(ro) {
+  const canvas = app.querySelector('#assina');
+  const ctx = canvas.getContext('2d');
+  const escala = () => {
+    const r = canvas.getBoundingClientRect();
+    canvas.width = r.width;
+    canvas.height = r.height;
+    ctx.strokeStyle = '#145223';
+    ctx.lineWidth = 2;
+    if (bdo.payload.assinatura_motorista) {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      img.src = bdo.payload.assinatura_motorista;
+    }
+  };
+  escala();
+  if (ro) return;
+  let pintando = false;
+  const pos = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const t = ev.touches ? ev.touches[0] : ev;
+    return { x: t.clientX - r.left, y: t.clientY - r.top };
+  };
+  const ini = (ev) => { pintando = true; const p = pos(ev); ctx.beginPath(); ctx.moveTo(p.x, p.y); ev.preventDefault(); };
+  const mov = (ev) => { if (!pintando) return; const p = pos(ev); ctx.lineTo(p.x, p.y); ctx.stroke(); ev.preventDefault(); };
+  const fim = () => { pintando = false; bdo.payload.assinatura_motorista = canvas.toDataURL('image/png'); };
+  canvas.addEventListener('pointerdown', ini);
+  canvas.addEventListener('pointermove', mov);
+  canvas.addEventListener('pointerup', fim);
+  app.querySelector('#limpar-ass').onclick = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    bdo.payload.assinatura_motorista = '';
+  };
+}
+
+function horaCompleta(hora) {
+  if (!hora) return '';
+  return `${bdo.payload.data}T${hora}:00`;
+}
+
+function setCampo(obj, chave, valor) {
+  const atual = obj[chave] && typeof obj[chave] === 'object' ? obj[chave] : campo('');
+  const rastreio = atual.rastreio ?? null;
+  const hora = chave.includes('hora') || chave === 'hora';
+  const igualRastreio = rastreio != null && rastreio !== '' && (hora ? mesmoHorario(valor, rastreio) : String(valor ?? '') === String(rastreio));
+  const igualAtual = hora ? mesmoHorario(valor, atual.motorista) : String(valor ?? '') === String(atual.motorista ?? '');
+  if (atual.origem === 'motorista' && atual.motorista != null && atual.motorista !== '' && !igualRastreio) {
+    obj[chave] = { ...atual, motorista: valor, origem: 'motorista', registrado_em: agoraLocal() };
+    return;
+  }
+  if (!igualRastreio && valor !== '' && valor != null && String(valor) !== String(atual.motorista ?? '') && !igualAtual) {
+    obj[chave] = { rastreio, motorista: valor, origem: 'motorista', registrado_em: agoraLocal(), aproximado: atual.aproximado };
+    return;
+  }
+  if (igualRastreio || atual.origem === 'rastreio' || atual.origem === 'calculado' || atual.origem === 'aproximado') {
+    obj[chave] = {
+      ...atual,
+      rastreio,
+      motorista: igualRastreio ? (atual.motorista || rastreio) : (valor || atual.motorista),
+      origem: atual.origem === 'motorista' && !igualRastreio ? 'motorista' : (atual.origem || 'rastreio'),
+    };
+    return;
+  }
+  obj[chave] = campo(valor, rastreio);
+}
+
+function coletar(nome) {
+  const p = bdo.payload;
+  if (nome === 'cabecalho') {
+    p.placa = String(app.querySelector('#placa').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const escolhido = cache.ativos.find((x) => x.placa === (app.querySelector('#ativo').value || p.placa));
+    p.ativo = escolhido?.prefixo || '';
+    if (escolhido) p.placa = escolhido.placa;
+    p.roteiro = app.querySelector('#roteiro').value;
+    p.rota_mapa = app.querySelector('#rota_mapa')?.value || '';
+    p.data = app.querySelector('#data').value;
+    p.turno = app.querySelector('#turno').value;
+    if (p.viagens?.[0] && !p.viagens[0].rota_mapa) p.viagens[0].rota_mapa = p.rota_mapa;
+  }
+  if (nome === 'equipe') {
+    p.coletores = [0, 1, 2, 3].map((i) => app.querySelector(`[data-col="${i}"]`)?.value || '').filter(Boolean);
+    p.fiscal_id = app.querySelector('#fiscal').value;
+    p.troca_equipe = {
+      quem_entrou: app.querySelector('#quem_entrou').value,
+      no_lugar_de: app.querySelector('#no_lugar').value,
+      horario: horaCompleta(app.querySelector('#troca_hora').value),
+      km: app.querySelector('#troca_km').value,
+    };
+  }
+  if (nome === 'insp-saida' || nome === 'insp-chegada') {
+    /* o checklist grava os mesmos campos da seção 4 direto no payload */
+  }
+  if (nome === 'saida' || nome === 'chegada') {
+    const alvo = nome === 'saida' ? p.saida : p.chegada;
+    setCampo(alvo, 'hora', horaCompleta(app.querySelector('#hora').value));
+    setCampo(alvo, 'km', app.querySelector('#km').value);
+    setCampo(alvo, 'horimetro', app.querySelector('#horimetro').value);
+    normalizarVirada(p);
+  }
+  if (nome === 'almoco') {
+    setCampo(p.almoco, 'inicio', horaCompleta(app.querySelector('#inicio').value));
+    setCampo(p.almoco, 'termino', horaCompleta(app.querySelector('#termino').value));
+    normalizarVirada(p);
+  }
+  if (nome === 'viagem') {
+    app.querySelectorAll('[data-c]').forEach((inp) => {
+      const viagem = p.viagens[Number(inp.dataset.v)];
+      const [grupo, campoNome] = inp.dataset.c.split('.');
+      const valor = inp.type === 'time' ? horaCompleta(inp.value) : inp.value;
+      setCampo(viagem[grupo], campoNome, valor);
+    });
+    app.querySelectorAll('[data-rota]').forEach((sel) => {
+      p.viagens[Number(sel.dataset.v)].rota_mapa = sel.value;
+    });
+    app.querySelectorAll('[data-t]').forEach((inp) => {
+      const ticket = p.viagens[Number(inp.dataset.v)].ticket;
+      if (inp.dataset.t === 'entrada_hora') ticket.entrada_em = horaCompleta(inp.value);
+      else if (inp.dataset.t === 'saida_hora') ticket.saida_em = horaCompleta(inp.value);
+      else ticket[inp.dataset.t] = inp.value;
+    });
+    normalizarVirada(p);
+  }
+  if (nome === 'mecanico') {
+    app.querySelectorAll('[data-sn]').forEach((box) => {
+      const marcado = box.querySelector('button.marcado');
+      p.mecanico[box.dataset.sn] = marcado ? marcado.dataset.v === '1' : null;
+    });
+    p.mecanico.descricao = app.querySelector('#descricao').value;
+  }
+  if (nome === 'conclusao') {
+    const marcado = app.querySelector('[data-sn="concluido"] button.marcado');
+    p.concluido = marcado ? marcado.dataset.v === '1' : null;
+    p.justificativa = app.querySelector('#justificativa').value;
+    if (p.concluido === false && !p.justificativa.trim()) throw new Error('Justificativa obrigatória.');
+  }
+}
+
+async function persistir() {
+  if (bdo.status === 'enviado') return;
+  await fotosPendentes;
+  normalizarVirada(bdo.payload);
+  marcarDono(bdo, usuario);
+  bdo.atualizado_em = agoraLocal();
+  await salvarBdoLocal(bdo, usuario);
+  if (online() && token) {
+    try {
+      await api(`/api/bdos/${bdo.id}`, { method: 'PUT', body: { id: bdo.id, payload: bdo.payload } });
+      if (bdo.status !== 'aguardando') await tirarDaFila(bdo.id);
+    } catch {
+      /* fica no aparelho */
+    }
+  }
+}
+
+async function enviarBdo() {
+  if (!bdo.payload.assinatura_motorista) throw new Error('Assine antes de enviar.');
+  bdo.erro_envio = '';
+  if (!pertenceAoMotorista(bdo, usuario)) throw new Error('Este BDO é de outro motorista.');
+  marcarDono(bdo, usuario);
+  if (!online()) {
+    bdo.status = 'aguardando';
+    bdo.enviar = true;
+    await salvarBdoLocal(bdo, usuario);
+    html(`${barra('Aguardando envio')}<main><div class="card"><p>Sem internet. O BDO ficou aguardando envio e será sincronizado depois, sem duplicar.</p><button type="button" id="ok">Voltar</button></div></main>`);
+    ligarSair();
+    app.querySelector('#ok').onclick = desenharLista;
+    return;
+  }
+  try {
+    const salvo = await api(`/api/bdos/${bdo.id}/enviar`, { method: 'POST', body: { id: bdo.id, payload: bdo.payload } });
+    bdo.status = 'enviado';
+    bdo.enviar = false;
+    bdo.payload = salvo.payload || bdo.payload;
+    await salvarBdoLocal(bdo, usuario);
+    await tirarDaFila(bdo.id);
+    desenharLista();
+  } catch (e) {
+    if (falhaDeRede(e)) {
+      bdo.status = 'aguardando';
+      bdo.enviar = true;
+      bdo.erro_envio = '';
+      await salvarBdoLocal(bdo, usuario);
+      agendarRetry();
+      html(`${barra('Aguardando envio')}<main><div class="card"><p>Sinal fraco. O BDO ficou aguardando envio e será tentado de novo sozinho.</p><button type="button" id="ok">Voltar</button></div></main>`);
+      ligarSair();
+      app.querySelector('#ok').onclick = desenharLista;
+      return;
+    }
+    bdo.status = 'rascunho';
+    bdo.enviar = false;
+    bdo.erro_envio = e.message;
+    await salvarBdoLocal(bdo, usuario);
+    throw e;
+  }
+}
+
+async function desenharTrafego() {
+  let status = { colaboradores_ativos: 0, ultima: null };
+  let lista = [];
+  let bdos = [];
+  try { status = await api('/api/colaboradores/status'); } catch { /* offline */ }
+  try {
+    lista = await api('/api/trafego/colaboradores');
+    await kvSet('trafego_colab', lista);
+  } catch {
+    lista = (await kvGet('trafego_colab')) || [];
+  }
+  try { bdos = await api('/api/bdos'); } catch { bdos = []; }
+  const alertas = bdos.flatMap((b) => (b.alertas || []).map((a) => `${b.data || ''} ${b.roteiro || ''}: ${a}`));
+  const visiveis = filtrarTrafego(lista, buscaTrafego, soMotoristasTrafego);
+  html(`
+    ${barra('Tráfego')}
+    <main>
+      <div class="card">
+        <p>Funcionários: ${status.token_configurado ? 'token configurado' : 'sem token'}</p>
+        <p>Colaboradores ativos: ${status.colaboradores_ativos || 0}</p>
+        <p class="aviso">${status.ultima ? `${status.ultima.ok ? 'Última sync ok' : 'Última sync falhou'} · ${status.ultima.em}` : 'Ainda não sincronizado'}</p>
+        ${status.ultima && !status.ultima.ok ? `<p class="erro">${status.ultima.detalhe || ''}</p>` : ''}
+        ${status.homonimos ? `<p class="erro">Há nomes repetidos na mesma empresa. Não foram juntados.</p>` : ''}
+        <button type="button" id="atualizar" style="width:100%">Atualizar colaboradores</button>
+        <label>Buscar nome ou matrícula<input id="busca-trafego" value="${esc(buscaTrafego)}"></label>
+        <label><input id="so-mot" type="checkbox" ${soMotoristasTrafego ? 'checked' : ''}> Só motoristas</label>
+        <p class="erro" id="erro"></p>
+      </div>
+      ${alertas.length ? `<div class="card"><p class="erro">Alertas</p>${alertas.map((a) => `<p class="aviso">${esc(a)}</p>`).join('')}</div>` : ''}
+      <div class="lista">
+        ${visiveis.map((c) => `
+          <div class="item">
+            <span>${esc(c.nome)}<br><small>${esc(c.matricula || 'sem matrícula')} · ${esc(c.cargo || 'sem cargo')} · ${c.ativo ? 'ativo' : 'inativo'}${c.homonimo ? ' · homônimo' : ''}</small></span>
+            <span>
+              <input data-mat="${c.id}" value="${esc(c.matricula || '')}" placeholder="Matrícula" inputmode="numeric" style="width:7rem;margin-bottom:.3rem">
+              <button type="button" data-lib="${c.id}">Liberar</button>
+              <button type="button" class="secundario" data-pin="${c.id}">Redefinir PIN</button>
+            </span>
+          </div>
+        `).join('') || '<p class="aviso">Lista de colaboradores: sem dado.</p>'}
+      </div>
+    </main>
+  `);
+  ligarSair();
+  app.querySelector('#busca-trafego')?.addEventListener('input', (ev) => {
+    buscaTrafego = ev.target.value;
+    desenharTrafego();
+  });
+  app.querySelector('#so-mot')?.addEventListener('change', (ev) => {
+    soMotoristasTrafego = ev.target.checked;
+    desenharTrafego();
+  });
+  app.querySelector('#atualizar').onclick = async () => {
+    try {
+      await api('/api/colaboradores/atualizar', { method: 'POST', body: {} });
+      desenharTrafego();
+    } catch (e) {
+      app.querySelector('#erro').textContent = e.message;
+    }
+  };
+  app.querySelectorAll('[data-lib]').forEach((btn) => {
+    btn.onclick = async () => {
+      const campo = app.querySelector(`[data-mat="${btn.dataset.lib}"]`);
+      try {
+        await api(`/api/trafego/liberar/${btn.dataset.lib}`, { method: 'POST', body: { matricula: campo?.value || '' } });
+        desenharTrafego();
+      } catch (e) {
+        app.querySelector('#erro').textContent = e.message;
+      }
+    };
+  });
+  app.querySelectorAll('[data-pin]').forEach((btn) => {
+    btn.onclick = async () => { await api(`/api/trafego/redefinir-pin/${btn.dataset.pin}`, { method: 'POST', body: {} }); desenharTrafego(); };
+  });
+}
+
+export async function iniciar() {
+  window.addEventListener('online', () => { sincronizarFila(); });
+  setInterval(() => { sincronizarFila(); }, 20000);
+  window.addEventListener('offline', () => {
+    if (!document.querySelector('.offline') && usuario) {
+      app.insertAdjacentHTML('afterbegin', '<div class="offline">Sem internet — salvando no aparelho</div>');
+    }
+  });
+  if (token && usuario) {
+    try {
+      await api('/api/auth/me');
+      await iniciarSessao();
+      return;
+    } catch (e) {
+      if (e.status === 401) {
+        sair(false);
+      } else {
+        await iniciarSessao();
+        return;
+      }
+    }
+  }
+  desenharLogin();
+}

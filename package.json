@@ -1,0 +1,8 @@
+{
+  "name": "bdoline",
+  "private": true,
+  "scripts": {
+    "seed:teste": "npm run seed:teste --prefix backend",
+    "seed:limpar": "npm run seed:limpar --prefix backend"
+  }
+}

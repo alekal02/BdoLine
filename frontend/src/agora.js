@@ -38,6 +38,7 @@ export function etapaPorRastreio(analise, payload) {
   if (analise.na_base && analise.saida_base?.valor) return 'Na base';
   if (aterro?.saida?.valor && !atual.destino) return 'Escolher destino';
   if (atual.destino === 'base' && !analise.na_base) return 'Voltando para a base';
+  if (analise.rota_agora && !analise.no_aterro) return 'Na rota';
   const rotas = vg.rotas || [];
   const ultimaRota = rotas[rotas.length - 1];
   if ((atual.destino === 'outra_rota' || atual.destino === 'apoio' || atual.destino === 'mesma_rota') && !analise.no_aterro) {
@@ -52,7 +53,6 @@ export function etapaPorRastreio(analise, payload) {
     if (!entrou) return 'Indo para a rota';
   }
   if (ultimaRota?.entrada?.valor && !ultimaRota?.saida?.valor && !aterro?.entrada?.valor && !analise.na_base) return 'Na rota';
-  if (idx === 0 && analise.saida_base?.valor && analise.rota_detectada && !aterro?.entrada?.valor && !analise.na_base) return 'Na rota';
   if ((setor?.entrada?.valor || setor?.saida?.valor || ultimaRota?.saida?.valor) && !aterro?.entrada?.valor) {
     return analise.na_base ? 'Na base' : 'Indo para o aterro';
   }
@@ -78,7 +78,7 @@ export function inicioDaEtapa(etapa, analise, payload) {
     }
     return analise?.saida_base?.valor || valorCampo(payload?.saida?.hora);
   }
-  if (etapa === 'Na rota') return (vg.rotas || []).at(-1)?.entrada?.valor || setor?.entrada?.valor || '';
+  if (etapa === 'Na rota') return analise?.rota_agora?.desde || (vg.rotas || []).at(-1)?.entrada?.valor || setor?.entrada?.valor || '';
   if (etapa === 'Indo para o aterro') return (vg.rotas || []).at(-1)?.saida?.valor || setor?.saida?.valor || '';
   if (etapa === 'No aterro') return aterro?.entrada?.valor || '';
   if (etapa === 'Escolher destino') return aterro?.saida?.valor || '';
@@ -119,7 +119,7 @@ export function preencherTicketAutomatico(ticket, payload, ultimoTicket) {
   t.placa = t.placa || payload?.placa || '';
   t.motorista = t.motorista || payload?.motorista_nome || '';
   t.rota = t.rota || payload?.roteiro || payload?.rota_mapa || '';
-  t.produto = t.produto || ultimoTicket?.produto || 'RSD';
+  t.produto = t.produto || ultimoTicket?.produto || (payload?.ativo === 'Entulho' ? 'RCC' : 'RSD');
   t.fornecedor = t.fornecedor || ultimoTicket?.fornecedor || '';
   t.cliente = t.cliente || ultimoTicket?.cliente || '';
   t.tipo_carga = t.tipo_carga || ultimoTicket?.tipo_carga || '';

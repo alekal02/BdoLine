@@ -540,7 +540,7 @@ function viagemVazia(rotaMapa = '') {
     setor: { chegada_hora: campo(''), chegada_km: campo(''), saida_hora: campo(''), saida_km: campo('') },
     aterro: { chegada_hora: campo(''), chegada_km: campo(''), saida_hora: campo(''), saida_km: campo('') },
     ticket: {
-      numero: '', placa: '', motorista: '', operador: '', produto: 'RSD', rota: '',
+      numero: '', placa: '', motorista: '', operador: '', produto: '', rota: '',
       fornecedor: '', cliente: '', tipo_carga: '', peso_entrada: '', peso_saida: '', peso_liquido: '',
       entrada_em: '', saida_em: '', foto_data: '', foto: '',
     },
@@ -638,10 +638,7 @@ function desenharFluxo() {
   ligarFluxoSimples(soLeitura);
   if (!soLeitura) ligarRascunho();
   hidratarFotos();
-  if (ultimaAnalise?.em_movimento && !ultimaAnalise?.no_aterro && !soLeitura && telaSimples !== 'ticket') {
-    app.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = true; });
-    corpo?.insertAdjacentHTML('afterbegin', '<p class="aviso-movimento">Caminhão em movimento. Digitação bloqueada.</p>');
-  }
+  travarEmMovimento();
   app.querySelector('#abrir-corrigir')?.addEventListener('click', () => {
     corrigindo = true;
     passo = telaSimples === 'agora' || telaSimples === 'ticket' ? PASSOS.indexOf('viagem')
@@ -658,6 +655,7 @@ function linhaTempoSimples() {
     'Na garagem': 0, 'Indo para a rota': 0, 'Na rota': 1, 'Indo para o aterro': 1,
     'No aterro': 2, 'Escolher destino': 2, 'Voltando para a base': 3, 'Na base': 3,
   };
+  if ((bdo.payload.viagens || []).length > 1) mapa['Indo para a rota'] = 1;
   const atual = telaSimples === 'agora' || telaSimples === 'ticket' || telaSimples === 'destino' ? (mapa[etapa] ?? 0) : (
     telaSimples === 'cabecalho' || telaSimples === 'equipe' || telaSimples === 'saida' || telaSimples === 'insp-saida' ? 0 : 3
   );
@@ -907,7 +905,19 @@ async function guardarDigitacao() {
   await salvarBdoLocal(bdo, usuario);
 }
 
+/** Trava a digitação com o caminhão andando e solta sozinho quando ele para, sem redesenhar a tela. */
+function travarEmMovimento() {
+  if (tela !== 'simples' || !bdo || bdo.status === 'enviado') return;
+  const travar = Boolean(ultimaAnalise?.em_movimento && !ultimaAnalise?.no_aterro && telaSimples !== 'ticket');
+  const aviso = app.querySelector('#aviso-trava');
+  if (travar === Boolean(aviso)) return;
+  app.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = travar; });
+  if (aviso) aviso.remove();
+  else app.querySelector('#corpo')?.insertAdjacentHTML('afterbegin', '<p class="aviso-movimento" id="aviso-trava">Caminhão em movimento. Digitação bloqueada.</p>');
+}
+
 function atualizarTextosVivos() {
+  travarEmMovimento();
   atualizarTicketEChegada();
   const s = bdo?.payload?.chegada;
   const horaEl = app.querySelector('#chegada-hora');
@@ -1518,7 +1528,7 @@ function telaResumo() {
     ${cor ? `<p class="cor-bdo ${esc(cor)}">BDO ${esc(cor)}</p>` : ''}
     <div class="calc">
       <div>Km total<strong>${Number.isFinite(km) ? km : '—'}</strong></div>
-      <div>Horímetro<strong>${Number.isFinite(hori) ? `${hori} h` : '—'}</strong></div>
+      <div>Horímetro<strong>${Number.isFinite(hori) ? `${String(Math.round(hori * 10) / 10).replace('.', ',')} h` : '—'}</strong></div>
       <div>Viagens<strong>${(p.viagens || []).length}</strong></div>
       <div>Toneladas<strong>${tons ? tons.toFixed(2).replace('.', ',') : '—'}</strong></div>
     </div>
@@ -1539,6 +1549,11 @@ function ligarCampos(nome, ro) {
     });
   }
   if (nome === 'cabecalho' && !ro) {
+    ['#data', '#turno'].forEach((id) => app.querySelector(id)?.addEventListener('change', (ev) => {
+      bdo.payload[id.slice(1)] = ev.target.value;
+      const auto = app.querySelector('#auto-cab');
+      if (auto) auto.textContent = resumoCabecalho(bdo.payload);
+    }));
     app.querySelector('#placa').onchange = () => {
       const placa = String(app.querySelector('#placa').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       const a = cache.ativos.find((x) => x.placa === placa);
@@ -1914,7 +1929,7 @@ function listaViagensDia() {
     const aterro = vg.aterro?.chegada_hora?.rastreio
       ? `Aterro ${formatarHoraBr(vg.aterro.chegada_hora.rastreio)}–${formatarHoraBr(vg.aterro.saida_hora?.rastreio) || '--:--'}`
       : '';
-    const destaque = principal ? `<strong class="rota-informada">${esc(linhaRota(principal))}</strong>` : `<strong class="rota-informada">${esc(informada)} ${esc(setor)}</strong>`;
+    const destaque = principal ? `<strong class="rota-informada">${esc(linhaRota(principal))}</strong>` : `<strong class="rota-informada">${esc(informada)}</strong> ${setor.startsWith('--') ? 'ainda não chegou' : esc(setor)}`;
     const tambem = outras.length ? `<div class="tambem">Também passou por: ${esc(outras.map(linhaRota).join(', '))}</div>` : '';
     return `<li><span class="vg-n">${i + 1}ª viagem</span><div>${destaque}${aterro ? `<div>${esc(aterro)}</div>` : ''}${tambem}</div></li>`;
   }).join('')}</ol>`;
@@ -1952,6 +1967,7 @@ function telaAgora(ro) {
       ${alvo ? `<p class="agora-alvo">${esc(alvo)}</p>` : ''}
       <p class="agora-tempo"><strong>${decorrido || '0 min'}</strong>${inicio ? ` desde ${formatarHoraBr(inicio)}` : ''}</p>
     </div>
+    ${almocoAberto ? `<p class="aviso-movimento">Em almoço desde ${esc(formatarHoraBr(v(almoco.inicio)) || String(v(almoco.inicio)).slice(0, 5))}.</p>` : ''}
     ${semSinal ? `<p class="aviso-movimento">Sem sinal do rastreador, última atualização ${esc(horaAtualizacao())}</p>` : ''}
     ${listaViagensDia()}
     ${botao}

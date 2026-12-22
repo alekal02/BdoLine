@@ -10,6 +10,7 @@ export const COLETA_LISTA = [
   ['CCL', 'VCK0D86'], ['CCL', 'VBB5G81'], ['CCL', 'VBD5E96'], ['CCL', 'VBE5G52'],
   ['Truck 04', 'VCE0E14'],
   ['DA', 'SCN4B49'], ['DA', 'SCN2I79'],
+  ['Entulho', 'SCN3G79'],
 ];
 
 export function normPlaca(placa) {

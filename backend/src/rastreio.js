@@ -306,6 +306,23 @@ function kmCampoNoInstante(pontos, instante, origemKm) {
   return campoRastreio(Math.round(odo));
 }
 
+/** Está na rota da viagem agora? Tolera 3 min fora, para a rua da divisa não trocar a etapa. */
+function permanenciaNaRota(pontos, codigo) {
+  const ultimo = pontos.at(-1);
+  if (!ultimo || !codigo) return null;
+  let desde = null;
+  let anterior = emMs(ultimo.em);
+  for (let i = pontos.length - 1; i >= 0; i -= 1) {
+    const em = emMs(pontos[i].em);
+    if (anterior - em > (desde ? GAP_MS : 3 * 60 * 1000)) break;
+    if (dentroRota(codigo, pontos[i])) {
+      desde = pontos[i].em;
+      anterior = em;
+    }
+  }
+  return desde ? { codigo, desde } : null;
+}
+
 export function analisarPulsos(pulsos, opcoes = {}) {
   const agora = opcoes.agora || isoBrt();
   const classe = classificarPulsos(pulsos, agora);
@@ -442,7 +459,10 @@ export function analisarPulsos(pulsos, opcoes = {}) {
     rotas_trabalhadas: rotasTurno.map((r) => r.codigo),
     na_base: naBase,
     no_aterro: noAterro,
-    em_movimento: Number(ultimo?.vel) > 10,
+    rota_agora: saida && !naBase && !noAterro
+      ? permanenciaNaRota(pontosTurno.filter((p) => p.em >= (visitasAterro.at(-1)?.saida || saida)), viagens.at(-1)?.rota_mapa)
+      : null,
+    em_movimento: Number(pontos.at(-1)?.vel) > 10,
     ultimo: ultimo ? { em: ultimo.em, vel: ultimo.vel, lat: ultimo.lat, lon: ultimo.lon, km: ultimo.km } : null,
     km: kmRodadoTurno != null ? campoRastreio(kmRodadoTurno) : campoSemDado(),
     km_rodado: kmRodadoTurno != null ? campoRastreio(kmRodadoTurno) : campoSemDado(),

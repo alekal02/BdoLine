@@ -18,6 +18,8 @@
     "test:fase3b": "node scripts/test-fase3b.mjs",
     "test:fase3b-fluxo": "node scripts/test-fase3b-fluxo.mjs",
     "test:fase3b-tela": "node scripts/test-fase3b-tela.mjs",
+    "test:fase3c": "node scripts/test-fase3c.mjs",
+    "test:fase3c-tela": "node scripts/test-fase3c-tela.mjs",
     "replay:rastreio": "node scripts/replay-rastreio.mjs",
     "seed:teste": "node scripts/seed-teste.mjs",
     "seed:limpar": "node scripts/seed-limpar.mjs"

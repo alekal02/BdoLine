@@ -462,7 +462,7 @@ export function analisarPulsos(pulsos, opcoes = {}) {
     rota_agora: saida && !naBase && !noAterro
       ? permanenciaNaRota(pontosTurno.filter((p) => p.em >= (visitasAterro.at(-1)?.saida || saida)), viagens.at(-1)?.rota_mapa)
       : null,
-    em_movimento: Number(pontos.at(-1)?.vel) > 10,
+    em_movimento: Number(pontos.at(-1)?.vel) > 10 && Math.abs(emMs(agora) - emMs(pontos.at(-1).em)) <= 3 * 60 * 1000,
     ultimo: ultimo ? { em: ultimo.em, vel: ultimo.vel, lat: ultimo.lat, lon: ultimo.lon, km: ultimo.km } : null,
     km: kmRodadoTurno != null ? campoRastreio(kmRodadoTurno) : campoSemDado(),
     km_rodado: kmRodadoTurno != null ? campoRastreio(kmRodadoTurno) : campoSemDado(),

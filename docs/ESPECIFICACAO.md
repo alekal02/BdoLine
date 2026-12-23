@@ -83,6 +83,7 @@ Esperado: 91 km, 7 h de horímetro, 1 viagem, 8,24 t.
 2. Fluxo automático pelo rastreio: garagem, rota, aterro, viagens, ticket e próximo destino (seção 11).
 3. Checklist 3D e visual novo do app do motorista (seção 15).
    3B. Telas simples da viagem (seção 16).
+   3C. Caminho até a rota e trajetória completa dentro dela (seções 12A e 12B). Vem antes da fase 4.
 4. Mapa da rota com o que falta coletar, somando todos os caminhões (seção 12).
 5. Navegação com voz (seção 13).
 6. Painel do Tráfego, PDF e Excel.
@@ -128,6 +129,30 @@ Esperado: 91 km, 7 h de horímetro, 1 viagem, 8,24 t.
 - Reaproveitar o cálculo do Rota ao Vivo em produção, que já devolve `trechos_faltando`, só por leitura. Não criar outra regra de percentual.
 - Mostrar a hora da última atualização. Sem dado recente: avisar, nunca pintar como feito.
 - Mapa e rota do dia guardados no aparelho para uso sem internet.
+
+- Fonte: `POST /api/auth/login` (login e senha; devolve o cookie `rav_sessao`, 12 h) e `GET /api/ao-vivo/rota?data=AAAA-MM-DD&turno=diurno|noturno&rota=33BD` em ROTA_AO_VIVO_URL. Só o backend chama. Manhã e tarde = diurno; noite = noturno.
+- A resposta traz `poligono`, `vias` (cada trecho com `status`: `percorrida`, `inferida` ou `nao`), `percentual`, `km_vias` e `caminhoes`.
+- Cores: percorrida = verde; inferida = verde claro, com a legenda "provável"; nao = laranja forte, "falta fazer". Percentual: usar o que vem pronto, sem recalcular.
+- Guardar por 60 s no backend, para vários motoristas não repetirem a consulta. Falhou: mostrar o último mapa com o horário, nunca marcar como feito.
+- Posição do caminhão nesta fase: rastreador. GPS do celular só na fase de navegação (exige HTTPS).
+
+## 12A. Caminho até a rota
+- Nas etapas "Indo para a rota", "Indo para o aterro" e "Voltando para a base": mapa com a linha do caminhão até o destino, distância e hora prevista de chegada. Vale também para apoio e 2ª viagem.
+- Na garagem, com a rota escolhida, o caminho já aparece, saindo da base.
+- Origem: última posição do rastreador (~10 s mais o atraso da API). Destino da rota: ponto de início definido em `backend/geo/inicio-rotas.json`; sem ele, um ponto dentro do polígono, com o aviso "ponto aproximado". Aterro e base: as cercas.
+- Cálculo: openrouteservice, perfil `driving-hgv`, só pelo backend (`POST {ORS_URL}/v2/directions/driving-hgv/geojson`, chave no cabeçalho Authorization). As restrições vêm do mapa aberto e podem estar incompletas: não prometer que a via comporta o caminhão.
+- Guardar o caminho calculado. Recalcular só se o caminhão sair mais de 150 m da linha, e no máximo uma vez por minuto por caminhão.
+- Botão "Abrir no Waze" com o mesmo destino, para ter voz até a fase 5. O Waze não considera tamanho nem peso do caminhão.
+- Sem chave, sem internet ou API fora: último caminho guardado com o horário, ou só o botão do Waze. Nunca desenhar linha reta como se fosse caminho.
+
+## 12B. Trajetória dentro da rota
+- Já calculada em `backend/geo/trajetorias/{codigo}-{parte}.json`, a partir das vias oficiais (camada "Vias Coleta Limpa RV01"). Não recalcular no app. Gerador: `docs/trajetoria/*.py`. Visual de referência: `docs/trajetoria/trajetoria-dentro-da-rota.html`.
+- `passos` em ordem: `n` rua, `c` 1 = coleta e 0 = só passagem, `m` metros, `s` 0 = sentido da via não cadastrado (tratada como mão dupla), `p` pontos [lat, lon] no sentido de andar. `fora`: vias que não ligam na malha; mostrar tracejadas, com o aviso "conferir". Código com mais de uma parte (ex.: DF05): o motorista escolhe a área.
+- Na etapa "Na rota": próxima curva com o nome da rua, linha do caminho à frente, o que falta em laranja, o feito em verde, percentual e km que faltam.
+- Avanço: um passo é feito quando o caminhão percorre 60% ou mais da rua, a até 25 m e no rumo dela. Cruzar a esquina não conta, e reler os mesmos pulsos não aumenta o percentual. Só o servidor calcula. O avanço fica salvo no BDO. Depois do aterro, continua de onde parou. Fora de ordem: marca o que passou e retoma no passo pendente mais perto.
+- O rastreador tem ~10 s mais o atraso da API: nesta fase a instrução é de apoio visual. Curva a curva com voz só com GPS do celular (seção 13).
+- Este percentual é da trajetória sugerida e não substitui o do Rota ao Vivo (seção 12).
+- Rota sem arquivo: mostrar só o contorno e avisar "trajetória ainda não disponível".
 
 ## 13. Navegação com voz
 - Posição pelo GPS do celular, com a tela acesa. O rastreador (~10 s, fora o atraso da API) não serve para orientar curva.

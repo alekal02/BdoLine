@@ -13,6 +13,7 @@ import {
 import { normPlaca } from './geo.js';
 import { verificarBdo } from './verificacao.js';
 import { contextoVerificacao } from './contexto-verificacao.js';
+import { aplicarAvancoNoPayload } from './trajetoria.js';
 
 let timer = null;
 let rodando = false;
@@ -49,7 +50,7 @@ async function gravarPulsosDb(placa, pulsos) {
     await run(
       `INSERT OR REPLACE INTO pulsos_rastreio (placa, em, lat, lon, vel, ign, km, horimetro)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [chave, p.em, p.lat, p.lon, p.vel, p.ign, p.km, p.horimetro],
+      [chave, p.em, p.lat, p.lon, p.vel ?? null, p.ign ?? null, p.km ?? null, p.horimetro ?? null],
     );
   }
 }
@@ -92,6 +93,7 @@ export async function acompanharBdo(row) {
       pulsos,
     );
     atualizado = aplicarRastreioNoPayload(fresco, analise);
+    aplicarAvancoNoPayload(atualizado, pulsos);
     atualizado.verificacao = verificarBdo(atualizado, await contextoVerificacao(placa, row.id));
     await run(
       'UPDATE bdos SET payload = ?, atualizado_em = ? WHERE id = ? AND status != ?',

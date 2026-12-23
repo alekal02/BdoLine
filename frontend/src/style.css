@@ -265,4 +265,41 @@ label.marcar { display: flex; align-items: center; gap: .6rem; }
   .alertas { color: #ffd9d5; }
   .cena-caminhao, .vista-caminhao { background: linear-gradient(#6f7f85 62%, #465156 0); }
 }
+/* mapa da etapa: caminho e trajetória abaixo da placa */
+.mapa-bloco { display: grid; gap: .55rem; margin: .2rem 0 .4rem; }
+.mapa-caixa { position: relative; height: 34vh; min-height: 220px; border-radius: 10px; overflow: hidden; background: #dfe6e4; border: 2px solid var(--linha); }
+.mapa-caixa .mapa-el { position: absolute; inset: 0; }
+.mapa-info { display: grid; gap: .2rem; }
+.mapa-info strong { font-size: 1.2rem; }
+.mapa-curva { display: flex; align-items: center; gap: .8rem; padding: .7rem .9rem .6rem; border-radius: 10px; background: var(--asfalto); color: #fff; }
+.mapa-curva .ico { width: 2.9rem; height: 2.9rem; color: var(--faixa); }
+.mapa-curva small { font-weight: 600; }
+.mapa-curva b { display: block; font-size: 1.3rem; line-height: 1.15; }
+.mapa-nums { display: flex; justify-content: space-between; gap: .6rem; font-weight: 700; }
+.mapa-nums .falta { color: #c45a00; }
+.mapa-nums .feito { color: var(--certo); }
+.mapa-acoes { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.mapa-acoes a, .mapa-acoes button { display: flex; align-items: center; justify-content: center; min-height: var(--toque); text-decoration: none; }
+.mapa-acoes a { border-radius: 8px; background: var(--faixa); color: #161c1f; font-weight: 700; }
+.mapa-partes { display: grid; gap: .45rem; }
+.mapa-aviso { color: var(--cinza); font-weight: 600; }
+body.mapa-cheio .mapa-bloco { position: fixed; inset: 0; z-index: 12; margin: 0; padding: .6rem; background: var(--chao); display: flex; flex-direction: column; }
+body.mapa-cheio .mapa-caixa { flex: 1; order: 2; height: auto; min-height: 0; }
+body.mapa-cheio .mapa-acoes { order: 3; }
+body.mapa-cheio .mapa-aviso { display: none; }
+/* com mapa, a placa encolhe para a curva e o mapa caberem sem rolar */
+.com-mapa { display: flex; align-items: center; justify-content: space-between; gap: .2rem .8rem; flex-wrap: wrap; padding: .85rem 1.1rem .7rem; text-align: left; }
+.com-mapa .etapa-agora { font-size: 1.15rem; }
+.com-mapa .agora-alvo { font-size: 2.3rem; padding: 0; }
+.com-mapa .agora-tempo { width: 100%; font-size: 1rem; }
+.com-mapa .agora-tempo strong { font-size: 1.1rem; }
+.mapa-acoes > :only-child { grid-column: 1 / -1; }
+body.mapa-cheio header, body.mapa-cheio .linha-tempo, body.mapa-cheio .agora-etapa, body.mapa-cheio .viagens-dia, body.mapa-cheio #almoco-btn, body.mapa-cheio .corrigir-link { display: none; }
+@media (max-height: 700px) {
+  .mapa-caixa { height: 190px; min-height: 0; }
+}
+@media (prefers-color-scheme: dark) {
+  .mapa-nums .falta { color: #ffb060; }
+}
+
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

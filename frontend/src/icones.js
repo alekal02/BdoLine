@@ -1,4 +1,9 @@
 const T = {
+  reto: '<path d="M12 21V4M6 10l6-6 6 6"/>',
+  esquerda: '<path d="M19 21v-7a5 5 0 0 0-5-5H4M9 4 4 9l5 5"/>',
+  direita: '<path d="M5 21v-7a5 5 0 0 1 5-5h10M15 4l5 5-5 5"/>',
+  retorno: '<path d="M18 21V10a6 6 0 0 0-12 0v8M2 14l4 4 4-4"/>',
+  fim: '<path d="M5 21V4h13l-3 4 3 4H5"/>',
   garagem: '<path d="M3 21V10l9-6 9 6v11"/><path d="M7 21v-8h10v8M7 17h10"/>',
   seguir: '<path d="M5 21v-7a5 5 0 0 1 5-5h9"/><path d="m14 4 5 5-5 5"/>',
   caminhao: '<path d="M2 6h12v11H2zM14 10h4l4 4v3h-8"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',

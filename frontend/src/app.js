@@ -13,6 +13,11 @@ import {
   minutosDecorridos, iconeEtapa, filtrarPessoa,
 } from './agora.js';
 import { icone, fotoCaminhao } from './icones.js';
+import {
+  proximaManobra, geojsonTrajetoria, guardarTrajetoria, lerTrajetoriaLocal,
+  mesclarFeitos,
+} from './trajetoria.js';
+import { destruirMapa, mapaAmpliado, montarMapa, setMapaAmpliado } from './mapa.js';
 
 const app = document.querySelector('#app');
 let token = localStorage.getItem('bdoline_token') || '';
@@ -39,6 +44,7 @@ let ultimaAtualizacao = '';
 let semSinalDesde = 0;
 let buscaLoginNome = '';
 let loginPorNome = [];
+let mapaCache = { codigo: '', parte: 1, traj: null, partes: [], caminho: null, geo: null, perto: true };
 
 function raizApi() {
   let base = String(import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
@@ -616,6 +622,7 @@ function desenharFluxo() {
     cabecalho: 'Início', equipe: 'Equipe', saida: 'Saída', agora: 'Agora',
     ticket: 'Ticket', chegada: 'Chegada', fechamento: 'Fechamento',
   };
+  const mapaVivo = app.querySelector('#mapa-el');
   html(`
     ${barra(titulos[telaSimples] || 'Agora')}
     <main>
@@ -631,6 +638,8 @@ function desenharFluxo() {
   if (telaSimples === 'equipe') corpo.innerHTML = telaEquipeSimples(soLeitura);
   if (telaSimples === 'saida') corpo.innerHTML = telaSaidaSimples(soLeitura);
   if (telaSimples === 'agora') corpo.innerHTML = telaAgora(soLeitura);
+  // Reaproveita o mapa já aberto: sem internet ele não teria como carregar de novo.
+  if (mapaVivo?.childElementCount) app.querySelector('#mapa-el')?.replaceWith(mapaVivo);
   if (telaSimples === 'ticket') corpo.innerHTML = telaTicketSimples(soLeitura);
   if (telaSimples === 'chegada') corpo.innerHTML = telaChegadaSimples(soLeitura);
   if (telaSimples === 'fechamento') corpo.innerHTML = telaFechamento(soLeitura);
@@ -639,6 +648,11 @@ function desenharFluxo() {
   if (!soLeitura) ligarRascunho();
   hidratarFotos();
   travarEmMovimento();
+  if (telaSimples === 'agora') atualizarMapaNaTela().catch(() => {});
+  else {
+    setMapaAmpliado(false);
+    destruirMapa();
+  }
   app.querySelector('#abrir-corrigir')?.addEventListener('click', () => {
     corrigindo = true;
     passo = telaSimples === 'agora' || telaSimples === 'ticket' ? PASSOS.indexOf('viagem')
@@ -771,6 +785,16 @@ function trazerCamposRastreio(remoto) {
     copiar(viagem.aterro?.chegada_km, remota.aterro?.chegada_km);
     copiar(viagem.aterro?.saida_km, remota.aterro?.saida_km);
   });
+  if (remoto.trajetoria) {
+    const local = bdo.payload.trajetoria || {};
+    const mesmo = local.codigo === remoto.trajetoria.codigo && Number(local.parte) === Number(remoto.trajetoria.parte);
+    bdo.payload.trajetoria = {
+      ...remoto.trajetoria,
+      parte: local.parte || remoto.trajetoria.parte,
+      parte_escolhida: Boolean(local.parte_escolhida || remoto.trajetoria.parte_escolhida),
+      feitos: mesclarFeitos(mesmo ? local.feitos : [], remoto.trajetoria.feitos),
+    };
+  }
 }
 
 function replayQuery() {
@@ -815,6 +839,7 @@ async function consultarRastreio() {
       return { ...(data || {}), analise: ultimaAnalise, sem_sinal: true };
     }
     ultimaAnalise = data.analise || null;
+    if (data.trajetoria) trazerCamposRastreio({ trajetoria: data.trajetoria });
     if (data.sem_dado && ultimaAnalise && !ultimaAnalise.sem_pulso) {
       marcarSemSinal();
       return { ...data, analise: ultimaAnalise, sem_sinal: true };
@@ -1009,7 +1034,10 @@ async function cicloFluxo() {
       }
       if (telaSimples !== telaAntes) desenharFluxo();
       else if (aberto) atualizarTextosVivos();
-      else desenharFluxo();
+      else if (app.querySelector('#mapa-el') && String(app.querySelector('.etapa-agora')?.textContent || '').includes(etapa)) {
+        atualizarTextosVivos();
+        atualizarMapaNaTela().catch(() => {});
+      } else desenharFluxo();
     }
     return;
   }
@@ -1935,6 +1963,187 @@ function listaViagensDia() {
   }).join('')}</ol>`;
 }
 
+function etapaMostraMapa(etapa) {
+  return ['Na garagem', 'Indo para a rota', 'Na rota', 'Indo para o aterro', 'Voltando para a base'].includes(etapa);
+}
+
+function htmlMapaAgora(etapa, rota) {
+  if (!etapaMostraMapa(etapa) || !rota) return '';
+  const partes = mapaCache.partes || [];
+  const escolher = etapa === 'Na rota' && partes.length > 1 && !bdo.payload.trajetoria?.parte_escolhida;
+  const resumo = bdo.payload.trajetoria?.codigo === rota ? bdo.payload.trajetoria : null;
+  const caminho = mapaCache.caminho;
+  const waze = caminho?.waze || '';
+  const naRota = etapa === 'Na rota';
+  const dist = caminho?.distancia_m != null ? `${(caminho.distancia_m / 1000).toFixed(1).replace('.', ',')} km` : '';
+  const prev = caminho?.chegada_prevista || '';
+  const horaGuardada = caminho?.guardado_em ? formatarHoraBr(caminho.guardado_em) : '';
+  return `
+    <div class="mapa-bloco" id="mapa-bloco">
+      ${naRota ? `<div class="mapa-curva" id="mapa-curva">${htmlCurva()}</div>` : ''}
+      ${naRota ? `<div class="mapa-nums"><span class="feito">${esc(String(resumo?.percentual ?? 0))}%</span><span class="falta">faltam ${esc(String(resumo?.km_faltam ?? '—').replace('.', ','))} km</span></div>` : ''}
+      ${escolher ? `<div class="mapa-partes"><p>Escolha a área</p>${partes.map((p) => `<button type="button" class="secundario" data-parte="${p.parte}">${esc(p.nome || `Área ${p.parte}`)}</button>`).join('')}</div>` : ''}
+      ${mapaCache.traj === false && naRota ? '<p class="mapa-aviso">Trajetória ainda não disponível para esta rota.</p>' : ''}
+      ${mapaCache.traj?.fora?.length && naRota ? '<p class="mapa-aviso">Vias tracejadas não se ligam no mapa: conferir na rua.</p>' : ''}
+      ${caminho?.aproximado ? '<p class="mapa-aviso">ponto aproximado</p>' : ''}
+      ${!naRota && (dist || prev) ? `<div class="mapa-info"><strong>${esc(dist)}</strong>${prev ? `<span>chega ${esc(prev)}</span>` : ''}${horaGuardada && caminho?.sem_caminho === false ? `<small>caminho de ${esc(horaGuardada)}</small>` : ''}</div>` : ''}
+      <div class="mapa-caixa"><div class="mapa-el" id="mapa-el"></div></div>
+      <div class="mapa-acoes">
+        <button type="button" class="secundario" id="mapa-ampliar">${mapaAmpliado() ? 'Fechar mapa' : 'Ampliar mapa'}</button>
+        ${waze && !naRota ? `<a id="abrir-waze" href="${esc(waze)}" target="_blank" rel="noopener">Abrir no Waze</a>` : ''}
+        ${naRota ? `<button type="button" class="secundario" id="mapa-perto">${mapaCache.perto ? 'Ver rota toda' : 'Ver de perto'}</button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function htmlCurva() {
+  const t = bdo?.payload?.trajetoria;
+  const m = mapaCache.traj?.passos && t?.passo != null ? proximaManobra(mapaCache.traj, t.passo, ultimaAnalise?.ultimo) : null;
+  if (!m) return '<b>Calculando a próxima curva</b>';
+  const metros = Math.round(m.metros / 50) * 50;
+  return `${icone(m.tipo)}<div><small>${metros ? `Em cerca de ${metros} m` : 'Agora'}</small><b>${esc(m.texto)}</b></div>`;
+}
+
+async function buscarTrajetoria(codigo, parte) {
+  const local = await lerTrajetoriaLocal(codigo, parte);
+  if (local?.passos) mapaCache.traj = local;
+  try {
+    const partes = await api(`/api/trajetoria/${encodeURIComponent(codigo)}`);
+    mapaCache.partes = partes.partes || [];
+    if (!partes.disponivel) {
+      mapaCache.traj = false;
+      return null;
+    }
+    const dados = await api(`/api/trajetoria/${encodeURIComponent(codigo)}/${parte}`);
+    mapaCache.traj = dados;
+    await guardarTrajetoria(codigo, parte, dados);
+    return dados;
+  } catch {
+    return mapaCache.traj && mapaCache.traj !== false ? mapaCache.traj : local;
+  }
+}
+
+async function buscarCaminho(etapa, rota, parte) {
+  const pos = ultimaAnalise?.ultimo;
+  const q = new URLSearchParams({
+    placa: bdo.payload.placa || '',
+    etapa,
+    rota: rota || '',
+    parte: String(parte || 1),
+  });
+  if (pos?.lat != null) {
+    q.set('lat', String(pos.lat));
+    q.set('lon', String(pos.lon));
+  }
+  try {
+    const data = await api(`/api/caminho?${q}`);
+    mapaCache.caminho = data;
+    await kvSet(`caminho:${bdo.id}`, data);
+    return data;
+  } catch {
+    const local = await kvGet(`caminho:${bdo.id}`);
+    mapaCache.caminho = local || { waze: mapaCache.caminho?.waze || '', sem_caminho: true };
+    if (!mapaCache.caminho.waze && mapaCache.traj?.passos?.[0]?.p?.[0]) {
+      const p = mapaCache.traj.passos[0].p[0];
+      mapaCache.caminho.waze = `https://waze.com/ul?ll=${p[0]}%2C${p[1]}&navigate=yes`;
+    }
+    return mapaCache.caminho;
+  }
+}
+
+async function atualizarMapaNaTela() {
+  if (!bdo?.payload || telaSimples !== 'agora') return;
+  const p = bdo.payload;
+  const sem = !ultimaAnalise || ultimaAnalise.sem_pulso;
+  const etapa = semSinalDesde
+    ? (ultimaEtapaBoa || p.etapa_manual || 'Na garagem')
+    : (sem ? (p.etapa_manual || 'Na garagem') : etapaPorRastreio(ultimaAnalise, p));
+  const rota = p.viagens?.[p.viagens.length - 1]?.rota_mapa || p.rota_mapa || '';
+  if (!etapaMostraMapa(etapa) || !rota) {
+    destruirMapa();
+    return;
+  }
+  const parte = Number(p.trajetoria?.parte) || 1;
+  mapaCache.codigo = rota;
+  mapaCache.parte = parte;
+  if (['Na rota', 'Na garagem', 'Indo para a rota'].includes(etapa)) {
+    await buscarTrajetoria(rota, parte);
+  }
+  if (etapa !== 'Na rota') {
+    await buscarCaminho(etapa, rota, parte);
+    if (!mapaCache.caminho?.waze) await buscarTrajetoria(rota, parte);
+    if (!mapaCache.caminho?.waze && mapaCache.traj?.passos?.[0]?.p?.[0]) {
+      const pt = mapaCache.traj.passos[0].p[0];
+      mapaCache.caminho = { ...(mapaCache.caminho || {}), waze: `https://waze.com/ul?ll=${pt[0]}%2C${pt[1]}&navigate=yes` };
+    }
+  } else {
+    mapaCache.caminho = mapaCache.caminho || {};
+  }
+
+  // O avanço vem calculado do servidor. O aparelho só guarda e mostra.
+  mapaCache.geo = mapaCache.traj?.passos
+    ? geojsonTrajetoria(mapaCache.traj, p.trajetoria?.codigo === rota ? p.trajetoria.feitos : [], etapa === 'Na rota' ? (p.trajetoria?.passo || 0) : Infinity)
+    : null;
+
+  const bloco = app.querySelector('#mapa-bloco');
+  const el = app.querySelector('#mapa-el');
+  if (!bloco || !el) {
+    desenharFluxo();
+    return;
+  }
+  if (etapa === 'Na rota' && (mapaCache.partes || []).length > 1 && !p.trajetoria?.parte_escolhida && !bloco.querySelector('[data-parte]')) {
+    desenharFluxo();
+    return;
+  }
+  const curva = bloco.querySelector('#mapa-curva');
+  if (curva) curva.innerHTML = htmlCurva();
+  const nums = bloco.querySelector('.mapa-nums');
+  if (nums && p.trajetoria?.km_faltam != null) {
+    nums.innerHTML = `<span class="feito">${esc(String(p.trajetoria.percentual))}%</span><span class="falta">faltam ${esc(String(p.trajetoria.km_faltam).replace('.', ','))} km</span>`;
+  }
+  const waze = bloco.querySelector('#abrir-waze');
+  if (waze && mapaCache.caminho?.waze) waze.href = mapaCache.caminho.waze;
+  else if (!waze && etapa !== 'Na rota' && mapaCache.caminho?.waze) {
+    const acoes = bloco.querySelector('.mapa-acoes');
+    if (acoes && !acoes.querySelector('#abrir-waze')) {
+      acoes.insertAdjacentHTML('beforeend', `<a id="abrir-waze" href="${esc(mapaCache.caminho.waze)}" target="_blank" rel="noopener">Abrir no Waze</a>`);
+    }
+  }
+  try {
+    await montarMapa(el, {
+      geo: ['Na rota', 'Na garagem', 'Indo para a rota'].includes(etapa) ? mapaCache.geo : null,
+      caminho: etapa === 'Na rota' ? null : mapaCache.caminho,
+      pos: ultimaAnalise?.ultimo,
+      seguir: etapa === 'Na rota' && mapaCache.perto,
+    });
+  } catch { /* mapa sem fundo: a trajetória já está no aparelho */ }
+
+  const ampliar = bloco.querySelector('#mapa-ampliar');
+  if (ampliar) {
+    ampliar.onclick = () => {
+      setMapaAmpliado(!mapaAmpliado());
+      ampliar.textContent = mapaAmpliado() ? 'Fechar mapa' : 'Ampliar mapa';
+    };
+  }
+  const perto = bloco.querySelector('#mapa-perto');
+  if (perto) {
+    perto.onclick = () => {
+      mapaCache.perto = !mapaCache.perto;
+      perto.textContent = mapaCache.perto ? 'Ver rota toda' : 'Ver de perto';
+      atualizarMapaNaTela().catch(() => {});
+    };
+  }
+  bloco.querySelectorAll('[data-parte]').forEach((btn) => {
+    btn.onclick = async () => {
+      bdo.payload.trajetoria = { ...(bdo.payload.trajetoria || {}), codigo: rota, parte: Number(btn.dataset.parte), parte_escolhida: true, feitos: [] };
+      mapaCache.traj = null;
+      await persistir();
+      desenharFluxo();
+    };
+  });
+}
+
 function telaAgora(ro) {
   const p = bdo.payload;
   const semSinal = Boolean(semSinalDesde);
@@ -1962,11 +2171,12 @@ function telaAgora(ro) {
     ? '<button type="button" class="secundario" id="sair-sem-aterro">Sair da rota sem ir ao aterro</button>'
     : '';
   return `
-    <div class="agora-etapa etapa-${esc(etapa).replace(/\s+/g, '-')}">
+    <div class="agora-etapa ${etapaMostraMapa(etapa) && rota ? 'com-mapa' : ''} etapa-${esc(etapa).replace(/\s+/g, '-')}">
       <p class="etapa-agora"><span class="agora-icone">${iconeEtapa(etapa)}</span>${esc(etapa)}</p>
       ${alvo ? `<p class="agora-alvo">${esc(alvo)}</p>` : ''}
       <p class="agora-tempo"><strong>${decorrido || '0 min'}</strong>${inicio ? ` desde ${formatarHoraBr(inicio)}` : ''}</p>
     </div>
+    ${htmlMapaAgora(etapa, rota)}
     ${almocoAberto ? `<p class="aviso-movimento">Em almoço desde ${esc(formatarHoraBr(v(almoco.inicio)) || String(v(almoco.inicio)).slice(0, 5))}.</p>` : ''}
     ${semSinal ? `<p class="aviso-movimento">Sem sinal do rastreador, última atualização ${esc(horaAtualizacao())}</p>` : ''}
     ${listaViagensDia()}

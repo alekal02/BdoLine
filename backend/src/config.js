@@ -45,6 +45,8 @@ export const config = {
   fulltrackClientId: process.env.FULLTRACK_CLIENT_ID || '',
   fulltrackApiKey: process.env.FULLTRACK_API_KEY || '',
   fulltrackSecretKey: process.env.FULLTRACK_SECRET_KEY || '',
+  orsUrl: (process.env.ORS_URL || 'https://api.heigit.org/openrouteservice').replace(/\/$/, ''),
+  orsApiKey: (process.env.ORS_API_KEY || '').trim(),
 };
 
 function valorEnv(texto, chave) {

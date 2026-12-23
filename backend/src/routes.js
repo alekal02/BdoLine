@@ -32,6 +32,8 @@ import {
 } from './rastreio.js';
 import { listarRotasPublicas } from './rotas.js';
 import { acompanharBdo, estadoAcompanhamento, gravarAlertaUnico } from './acompanhamento.js';
+import { caminhoAteDestino } from './caminho.js';
+import { aplicarAvancoNoPayload, carregarTrajetoria, listarPartes } from './trajetoria.js';
 
 const router = Router();
 
@@ -135,6 +137,56 @@ router.get('/rotas-mapa', (_req, res) => {
   res.json(listarRotasPublicas());
 });
 
+router.get('/trajetoria/:codigo', (req, res) => {
+  const codigo = String(req.params.codigo || '').trim().toUpperCase();
+  const partes = listarPartes(codigo);
+  if (!partes.length) return res.json({ codigo, disponivel: false, partes: [] });
+  res.json({ codigo, disponivel: true, partes });
+});
+
+router.get('/trajetoria/:codigo/:parte', (req, res) => {
+  const codigo = String(req.params.codigo || '').trim().toUpperCase();
+  const parte = Number(req.params.parte) || 1;
+  const dados = carregarTrajetoria(codigo, parte);
+  if (!dados) return res.status(404).json({ erro: 'trajetória ainda não disponível', disponivel: false });
+  res.json(dados);
+});
+
+router.get('/caminho', async (req, res) => {
+  try {
+    const placa = String(req.query.placa || '');
+    const etapa = String(req.query.etapa || '');
+    const rota = String(req.query.rota || '');
+    const parte = Number(req.query.parte) || 1;
+    let origem = null;
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) origem = { lat, lon };
+    if (!origem && placa) {
+      try {
+        const pulso = await pulsoAtual(placa);
+        if (pulso?.lat != null) origem = { lat: pulso.lat, lon: pulso.lon };
+      } catch { /* sem pulso agora */ }
+    }
+    const resultado = await caminhoAteDestino({
+      placa,
+      etapa,
+      rota,
+      parte,
+      origem,
+      agora: isoBrt(),
+    });
+    res.json(resultado);
+  } catch {
+    res.json({
+      linha: null,
+      waze: '',
+      sem_caminho: true,
+      sem_chave: !config.orsApiKey,
+    });
+  }
+});
+
 router.get('/rastreio/pulso', async (req, res) => {
   try {
     const pulso = await pulsoAtual(req.query.placa);
@@ -172,7 +224,12 @@ router.get('/rastreio/jornada', async (req, res) => {
       pulsos,
     );
     const aviso = conferirDestino(analise, req.query.rota_mapa);
-    res.json({ sem_dado: false, pulsos: pulsos.length, analise, aviso_rota: aviso });
+    const payloadAvanco = aplicarAvancoNoPayload({
+      rota_mapa: req.query.rota_mapa,
+      viagens: [{ rota_mapa: req.query.rota_mapa }],
+      trajetoria: {},
+    }, pulsos);
+    res.json({ sem_dado: false, pulsos: pulsos.length, analise, aviso_rota: aviso, trajetoria: payloadAvanco.trajetoria });
   } catch (err) {
     res.json({ sem_dado: true, api_fora: true, motivo: err.message || 'sem dado', analise: analisarPulsos([]) });
   }
@@ -244,12 +301,16 @@ router.get('/rastreio/estado/:id', async (req, res) => {
   const atual = await get('SELECT payload FROM bdos WHERE id = ?', [row.id]);
   const payloadAtual = JSON.parse(atual?.payload || row.payload || '{}');
   const analise = estado?.analise ? JSON.parse(estado.analise) : analisarPulsos([]);
-  const rota = payloadAtual.viagens?.[0]?.rota_mapa || payloadAtual.rota_mapa || '';
+  const rota = payloadAtual.viagens?.[payloadAtual.viagens.length - 1]?.rota_mapa
+    || payloadAtual.viagens?.[0]?.rota_mapa
+    || payloadAtual.rota_mapa
+    || '';
   res.json({
     analise,
     payload: payloadAtual,
     aviso_rota: conferirDestino(analise, rota, 0),
     atualizado_em: estado?.atualizado_em || null,
+    trajetoria: payloadAtual.trajetoria || null,
   });
 });
 

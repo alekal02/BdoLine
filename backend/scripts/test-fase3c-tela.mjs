@@ -230,7 +230,7 @@ try {
   })`);
   ok('mapa abaixo da placa 390x780', mapa33.mapa && mapa33.abaixo, JSON.stringify(mapa33));
   ok('botão ampliar 33BD', mapa33.ampliar);
-  ok('próxima curva e percentual 33BD', /curva/i.test(mapa33.curva) && /%/.test(mapa33.nums) && /faltam/i.test(mapa33.nums), JSON.stringify(mapa33));
+  ok('próxima curva e percentual 33BD', /vire|siga|retorno|rota/i.test(mapa33.curva) && /%/.test(mapa33.nums) && /faltam/i.test(mapa33.nums), JSON.stringify(mapa33));
 
   await viewport(cdp, 360, 640);
   await new Promise((r) => setTimeout(r, 400));

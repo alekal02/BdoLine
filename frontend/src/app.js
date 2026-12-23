@@ -4,7 +4,7 @@ import {
 import { normalizarVirada } from './virada.js';
 import { marcarDono, pertenceAoMotorista } from './isolamento.js';
 import { falhaDeRede } from './envio.js';
-import { filtrarPorNome, filtrarTrafego } from './busca.js';
+import { filtrarPorNome } from './busca.js';
 import { perguntasMotorista, mesmoHorario } from './verificacao.js';
 import { htmlChecklist, montarChecklist, inspecaoTemDefeitoCampos, defeitosPendentes, textoLiberacao, tipoDaPlaca } from './checklist.js';
 import {
@@ -18,6 +18,7 @@ import {
   mesclarFeitos,
 } from './trajetoria.js';
 import { destruirMapa, mapaAmpliado, montarMapa, setMapaAmpliado } from './mapa.js';
+import { desenharPainelTrafego } from './trafego.js';
 
 const app = document.querySelector('#app');
 let token = localStorage.getItem('bdoline_token') || '';
@@ -30,8 +31,6 @@ let bdoNaTela = false;
 let fluxoTimer = null;
 let ultimaAnalise = null;
 let buscaEquipe = { coletor: '', fiscal: '' };
-let buscaTrafego = '';
-let soMotoristasTrafego = true;
 let fotosPendentes = Promise.resolve();
 let retryEnvio = null;
 let checklistCtl = null;
@@ -448,7 +447,10 @@ async function iniciarSessao() {
   await carregarBase();
   await sincronizarFila();
   if (usuario?.papel === 'trafego') desenharTrafego();
-  else desenharLista();
+  else {
+    document.body.classList.remove('trafego');
+    desenharLista();
+  }
 }
 
 async function desenharLista() {
@@ -2484,78 +2486,7 @@ async function avancarSimples() {
 }
 
 async function desenharTrafego() {
-  let status = { colaboradores_ativos: 0, ultima: null };
-  let lista = [];
-  let bdos = [];
-  try { status = await api('/api/colaboradores/status'); } catch { /* offline */ }
-  try {
-    lista = await api('/api/trafego/colaboradores');
-    await kvSet('trafego_colab', lista);
-  } catch {
-    lista = (await kvGet('trafego_colab')) || [];
-  }
-  try { bdos = await api('/api/bdos'); } catch { bdos = []; }
-  const alertas = bdos.flatMap((b) => (b.alertas || []).map((a) => `${formatarDataBr(b.data)} ${b.roteiro || ''}: ${a}`));
-  const visiveis = filtrarTrafego(lista, buscaTrafego, soMotoristasTrafego);
-  html(`
-    ${barra('Tráfego')}
-    <main>
-      <div class="card painel">
-        <h1>${status.colaboradores_ativos || 0} colaboradores ativos</h1>
-        <p class="aviso">${status.ultima ? `${status.ultima.ok ? 'Atualizado em' : 'A atualização falhou em'} ${formatarDataBr(status.ultima.em)} às ${formatarHoraBr(status.ultima.em)}` : 'Lista ainda não atualizada'}${status.token_configurado ? '' : '. Falta o token da API de Funcionários.'}</p>
-        ${status.ultima && !status.ultima.ok ? `<p class="erro">${status.ultima.detalhe || ''}</p>` : ''}
-        ${status.homonimos ? `<p class="erro">Há nomes repetidos na mesma empresa. Não foram juntados.</p>` : ''}
-        <button type="button" id="atualizar">Atualizar colaboradores</button>
-        <label>Buscar nome ou matrícula<input id="busca-trafego" value="${esc(buscaTrafego)}"></label>
-        <label class="marcar"><input id="so-mot" type="checkbox" ${soMotoristasTrafego ? 'checked' : ''}> Só motoristas</label>
-        <p class="erro" id="erro"></p>
-      </div>
-      ${alertas.length ? `<div class="card alertas"><h2>Alertas dos BDOs</h2><ul>${alertas.map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
-      <div class="lista pessoas">
-        ${visiveis.map((c) => `
-          <div class="item">
-            <span>${esc(c.nome)}<small>${esc(c.cargo || 'sem cargo')}, ${c.ativo ? 'ativo' : 'inativo'}${c.homonimo ? ', nome repetido' : ''}</small></span>
-            <span class="acoes-pessoa">
-              <input data-mat="${c.id}" value="${esc(c.matricula || '')}" placeholder="Matrícula" inputmode="numeric">
-              <button type="button" data-lib="${c.id}">Liberar</button>
-              <button type="button" class="secundario" data-pin="${c.id}">Redefinir PIN</button>
-            </span>
-          </div>
-        `).join('') || '<p class="aviso">Lista de colaboradores: sem dado.</p>'}
-      </div>
-    </main>
-  `);
-  ligarSair();
-  app.querySelector('#busca-trafego')?.addEventListener('input', (ev) => {
-    buscaTrafego = ev.target.value;
-    desenharTrafego();
-  });
-  app.querySelector('#so-mot')?.addEventListener('change', (ev) => {
-    soMotoristasTrafego = ev.target.checked;
-    desenharTrafego();
-  });
-  app.querySelector('#atualizar').onclick = async () => {
-    try {
-      await api('/api/colaboradores/atualizar', { method: 'POST', body: {} });
-      desenharTrafego();
-    } catch (e) {
-      app.querySelector('#erro').textContent = e.message;
-    }
-  };
-  app.querySelectorAll('[data-lib]').forEach((btn) => {
-    btn.onclick = async () => {
-      const campo = app.querySelector(`[data-mat="${btn.dataset.lib}"]`);
-      try {
-        await api(`/api/trafego/liberar/${btn.dataset.lib}`, { method: 'POST', body: { matricula: campo?.value || '' } });
-        desenharTrafego();
-      } catch (e) {
-        app.querySelector('#erro').textContent = e.message;
-      }
-    };
-  });
-  app.querySelectorAll('[data-pin]').forEach((btn) => {
-    btn.onclick = async () => { await api(`/api/trafego/redefinir-pin/${btn.dataset.pin}`, { method: 'POST', body: {} }); desenharTrafego(); };
-  });
+  await desenharPainelTrafego(app, { sair });
 }
 
 export async function iniciar() {

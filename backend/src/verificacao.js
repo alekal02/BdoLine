@@ -120,13 +120,13 @@ export function analisarHodometro(pulsos) {
 }
 
 function horaDe(valor) {
-  const s = String(valor && typeof valor === 'object' && 'motorista' in valor ? valor.motorista : valor || '');
+  const s = String(valorMotorista(valor) || '');
   const m = s.match(/T(\d{2}):(\d{2})/) || s.match(/^(\d{2}):(\d{2})/);
   return m ? `${m[1]}:${m[2]}` : '';
 }
 
 function isoDe(valor) {
-  if (valor && typeof valor === 'object') return valor.motorista || valor.rastreio || '';
+  if (valor && typeof valor === 'object') return valor.trafego || valor.motorista || valor.rastreio || '';
   return valor || '';
 }
 

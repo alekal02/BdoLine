@@ -234,6 +234,8 @@ body.painel-aberto .acoes { display: none; }
 
 /* tráfego */
 body:not(.motorista) main { max-width: 1080px; }
+@media (max-width: 900px) {
+}
 .painel { max-width: 560px; }
 label.marcar { display: flex; align-items: center; gap: .6rem; }
 .marcar input { width: 26px; height: 26px; min-height: 0; accent-color: var(--verde); }
@@ -301,5 +303,59 @@ body.mapa-cheio header, body.mapa-cheio .linha-tempo, body.mapa-cheio .agora-eta
 @media (prefers-color-scheme: dark) {
   .mapa-nums .falta { color: #ffb060; }
 }
+
+/* painel do Tráfego: tela de computador */
+body.trafego { font-size: 16px; }
+body.trafego .painel-trafego { max-width: 1320px; padding: 1.2rem 1.5rem 3rem; gap: 1rem; }
+.abas-trafego { display: flex; gap: .3rem; padding: 0 1.2rem; background: var(--asfalto); }
+.abas-trafego button { min-height: 46px; padding: .6rem 1rem .5rem; border-radius: 0; background: none; color: #cbd3d5; font-size: 1.05rem; border-bottom: 4px solid transparent; }
+.abas-trafego button.marcado { color: #fff; border-color: var(--faixa); }
+.topo-lista { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .3rem 2rem; }
+.topo-lista b { font-size: 1.15rem; }
+.cor-vermelho { color: var(--perigo); }
+.filtros-trafego { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; }
+.filtros-trafego label { flex: 0 1 9.5rem; }
+body.trafego input:not([type=checkbox]), body.trafego select { min-height: 46px; padding: .5rem .7rem .4rem; font-size: 1rem; }
+body.trafego textarea { min-height: 70px; font-size: 1rem; }
+.filtros-trafego button, .topo-bdo button, .avaliar button, #linha-corrigir button { min-height: 46px; padding: .5rem 1.1rem .4rem; font-size: 1rem; }
+.filtros-trafego #excel { margin-left: auto; }
+.tabela-wrap { overflow-x: auto; }
+.tabela-bdos { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tabela-bdos th, .tabela-bdos td { padding: .65rem .7rem .55rem; text-align: left; border-bottom: 1px solid var(--linha); vertical-align: middle; }
+.tabela-bdos thead th { font-size: .92rem; font-weight: 600; color: var(--cinza); border-bottom: 2px solid var(--tinta); white-space: nowrap; }
+.tabela-bdos .num { text-align: right; }
+.tabela-bdos tbody tr[data-id] { cursor: pointer; }
+.tabela-bdos tbody tr[data-id]:hover { background: var(--papel); }
+.bolha { display: inline-block; padding: .3rem .6rem .2rem; border-radius: 6px; font-size: .92rem; font-weight: 700; white-space: nowrap; background: var(--linha); }
+.bolha.vermelho { background: var(--perigo); color: #fff; }
+.bolha.amarelo { background: var(--faixa); color: #161c1f; }
+.bolha.verde { background: var(--certo-fundo); color: #004a2c; }
+.topo-bdo { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem 1.1rem; }
+.topo-bdo > div { flex: 1; min-width: 16rem; }
+.topo-bdo .placa-rota { font-size: 1.7rem; padding: .5rem .9rem .3rem; }
+.painel-trafego > #voltar { justify-self: start; width: auto; padding-left: 0; }
+.colunas-bdo { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 2.2rem; align-items: start; }
+.colunas-bdo aside { display: grid; gap: 1.4rem; }
+.colunas-bdo aside section { display: grid; gap: .6rem; }
+.colunas-bdo aside h2 { margin: 0; }
+.colunas-bdo ul { margin: 0; padding-left: 1.1rem; }
+.tabela-campos th[scope=row] { font-weight: 600; }
+.tabela-campos small { display: block; font-weight: 400; }
+.tabela-campos td, .tabela-campos th { padding-top: .35rem; padding-bottom: .25rem; }
+.tabela-campos .grupo th { padding-top: 1.1rem; font-size: 1.05rem; border-bottom: 1px solid var(--tinta); }
+.tabela-campos .diverge th, .tabela-campos .diverge td { background: var(--perigo-fundo); }
+.tabela-campos .corrige { min-height: 36px; padding: .2rem .4rem; }
+#linha-corrigir td { background: var(--papel); }
+#linha-corrigir form { display: grid; grid-template-columns: 9rem 1fr auto auto; gap: .7rem; align-items: end; padding: .5rem 0; }
+#linha-corrigir .erro { grid-column: 1 / -1; }
+.totais { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; border-bottom: 2px solid var(--tinta); }
+.totais dt { color: var(--cinza); font-weight: 600; }
+.totais dd { margin: 0 0 .5rem; font-size: 1.8rem; line-height: 1.1; font-weight: 700; }
+.colunas-bdo figure { margin: 0; }
+.colunas-bdo .foto { max-height: 260px; }
+.colunas-bdo .assinatura { max-height: 90px; background: #fff; }
+.historico small { display: block; color: var(--cinza); }
+@media (max-width: 900px) { .colunas-bdo { grid-template-columns: 1fr; } #linha-corrigir form { grid-template-columns: 1fr 1fr; } }
+@media (prefers-color-scheme: dark) { .bolha.verde { color: #d3f2e1; } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

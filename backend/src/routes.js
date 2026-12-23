@@ -34,6 +34,14 @@ import { listarRotasPublicas } from './rotas.js';
 import { acompanharBdo, estadoAcompanhamento, gravarAlertaUnico } from './acompanhamento.js';
 import { caminhoAteDestino } from './caminho.js';
 import { aplicarAvancoNoPayload, carregarTrajetoria, listarPartes } from './trajetoria.js';
+import {
+  avaliarBdo,
+  corrigirCampo,
+  detalheBdoTrafego,
+  gerarExcelTrafego,
+  gerarPdfBdo,
+  listarBdosTrafego,
+} from './painel.js';
 
 const router = Router();
 
@@ -390,6 +398,62 @@ router.post('/colaboradores/atualizar', exigirTrafego, async (_req, res) => {
   const resultado = await sincronizarFuncionarios();
   if (!resultado.ok) return res.status(502).json(resultado);
   res.json(resultado);
+});
+
+router.get('/trafego/bdos', exigirTrafego, async (req, res) => {
+  res.json(await listarBdosTrafego(req.query || {}));
+});
+
+router.get('/trafego/bdos/:id', exigirTrafego, async (req, res) => {
+  const det = await detalheBdoTrafego(req.params.id);
+  if (!det) return res.status(404).json({ erro: 'BDO não encontrado.' });
+  res.json(det);
+});
+
+router.post('/trafego/corrigir/:id', exigirTrafego, async (req, res) => {
+  const row = await get('SELECT * FROM bdos WHERE id = ?', [req.params.id]);
+  if (!row) return res.status(404).json({ erro: 'BDO não encontrado.' });
+  try {
+    const resultado = await corrigirCampo(row, {
+      campo: req.body?.campo,
+      valor: req.body?.valor,
+      motivo: req.body?.motivo,
+      autor: req.usuario.login || req.usuario.nome || 'trafego',
+    });
+    res.json({ ok: true, ...resultado, detalhe: await detalheBdoTrafego(row.id) });
+  } catch (err) {
+    res.status(err.status || 500).json({ erro: err.message });
+  }
+});
+
+router.post('/trafego/avaliar/:id', exigirTrafego, async (req, res) => {
+  const row = await get('SELECT * FROM bdos WHERE id = ?', [req.params.id]);
+  if (!row) return res.status(404).json({ erro: 'BDO não encontrado.' });
+  try {
+    const avaliacao = await avaliarBdo(row, {
+      resultado: req.body?.resultado,
+      observacao: req.body?.observacao,
+      autor: req.usuario.login || req.usuario.nome || 'trafego',
+    });
+    res.json({ ok: true, avaliacao });
+  } catch (err) {
+    res.status(err.status || 500).json({ erro: err.message });
+  }
+});
+
+router.get('/trafego/pdf/:id', exigirTrafego, async (req, res) => {
+  const pdf = await gerarPdfBdo(req.params.id);
+  if (!pdf) return res.status(404).json({ erro: 'BDO não encontrado.' });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="bdo-${req.params.id}.pdf"`);
+  res.send(pdf);
+});
+
+router.get('/trafego/excel', exigirTrafego, async (req, res) => {
+  const excel = await gerarExcelTrafego(req.query || {});
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${excel.nome}"`);
+  res.send(excel.buf);
 });
 
 router.get('/trafego/colaboradores', exigirTrafego, async (_req, res) => {

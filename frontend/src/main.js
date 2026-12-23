@@ -37,7 +37,8 @@ async function registrarProducao() {
       if (novo.state === 'installed') ativarOuAvisar(novo);
     });
   });
-  let recarregando = false;
+  // Na primeira visita não há versão antiga: recarregar só apagaria o que já foi digitado.
+  let recarregando = !navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (recarregando) return;
     recarregando = true;

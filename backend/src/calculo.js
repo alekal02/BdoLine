@@ -22,6 +22,7 @@ function num(v) {
 }
 
 function campoMotorista(campo) {
+  if (campo && typeof campo === 'object' && campo.trafego != null && campo.trafego !== '') return campo.trafego;
   if (campo && typeof campo === 'object' && 'motorista' in campo) return campo.motorista;
   return campo;
 }
@@ -53,7 +54,7 @@ export function calcularBdo(payload = {}) {
 }
 
 function horaDe(valor) {
-  const s = String(valor && typeof valor === 'object' && 'motorista' in valor ? valor.motorista : valor || '');
+  const s = String(campoMotorista(valor) || '');
   const m = s.match(/T(\d{2}):(\d{2})/) || s.match(/^(\d{2}):(\d{2})/);
   return m ? `${m[1]}:${m[2]}` : '';
 }

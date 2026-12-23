@@ -61,7 +61,7 @@ const fonte = [
   fs.readFileSync(path.join(projeto, 'env', '.env.example'), 'utf8'),
 ].join('\n');
 ok('código sem PontoMais', !/pontomais|PontoMais|PONTOMAIS/.test(fonte));
-ok('botão Atualizar colaboradores', fs.readFileSync(path.join(projeto, 'frontend', 'src', 'app.js'), 'utf8').includes('Atualizar colaboradores'));
+ok('botão Atualizar colaboradores', fs.readFileSync(path.join(projeto, 'frontend', 'src', 'trafego.js'), 'utf8').includes('Atualizar colaboradores'));
 ok('sem arquivo pontomais.js', !fs.existsSync(path.join(raiz, 'src', 'pontomais.js')));
 
 await initDb();

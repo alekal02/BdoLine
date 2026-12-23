@@ -141,7 +141,7 @@ export async function initDb() {
   fs.mkdirSync(path.dirname(config.sqlitePath), { recursive: true });
   fs.mkdirSync(config.uploadsDir, { recursive: true });
   sqlite = new DatabaseSync(config.sqlitePath);
-  sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  sqlite.exec('PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   sqlite.exec(SCHEMA);
   migrarColaboradores();
   await semear();
@@ -180,7 +180,8 @@ export async function run(sql, params = []) {
 export async function transaction(fn) {
   if (transacao.getStore()) return fn();
   return emSerie(async () => transacao.run(true, async () => {
-    sqlite.exec('BEGIN');
+    // Reserva a gravação já na abertura: ler antes e gravar depois falha se outro processo gravar no meio.
+    sqlite.exec('BEGIN IMMEDIATE');
     try {
       const resultado = await fn();
       sqlite.exec('COMMIT');

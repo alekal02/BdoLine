@@ -20,6 +20,8 @@
     "test:fase3b-tela": "node scripts/test-fase3b-tela.mjs",
     "test:fase3c": "node scripts/test-fase3c.mjs",
     "test:fase3c-tela": "node scripts/test-fase3c-tela.mjs",
+    "test:fase6": "node scripts/test-fase6.mjs",
+    "seed:fase6": "node scripts/seed-fase6.mjs",
     "replay:rastreio": "node scripts/replay-rastreio.mjs",
     "seed:teste": "node scripts/seed-teste.mjs",
     "seed:limpar": "node scripts/seed-limpar.mjs"
